@@ -293,13 +293,13 @@ export default function AdminContratoForm() {
     )
   }
 
-  const handleImprimir = () => {
+  const handleImprimir = async () => {
     if (!content) {
       toast({ title: 'Gere o contrato antes de imprimir', variant: 'destructive' })
       return
     }
     const numero = (form as any).numero_contrato || 'contrato'
-    imprimirContrato(`Contrato ${numero}`, content)
+    await imprimirContrato(`Contrato ${numero}`, content)
   }
 
   /** Grava contract_services e contract_signers do formulário (tabela REAL contract_signers). */

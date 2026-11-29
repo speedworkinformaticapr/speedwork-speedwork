@@ -1,14 +1,15 @@
 // Regras de formatação do documento do contrato — compartilhadas pelo gerador
 // .docx (contract-docx.ts) e pela impressão/PDF (contract-print.ts):
-// página A4 com margens de 2,5 cm, parágrafos justificados com respiro entre
-// eles, títulos de cláusula em negrito e subalíneas (a), b), i.) com recuo.
+// página A4 com margens de 2 cm em todos os lados, parágrafos justificados com
+// respiro entre eles, títulos de cláusula em negrito e subalíneas (a), b), i.)
+// com recuo.
 
 import { Paragraph, AlignmentType, type TextRun } from 'docx'
 
-/** Margens da página em twips (2,5 cm ≈ 1417 twips). */
-export const MARGEM_TWIPS = 1417
+/** Margens da página em twips (2 cm = 1134 twips). */
+export const MARGEM_TWIPS = 1134
 
-/** Propriedades de página do .docx: A4 retrato com margens de 2,5 cm. */
+/** Propriedades de página do .docx: A4 retrato com margens de 2 cm. */
 export const pageProperties = {
   page: {
     size: { width: 11906, height: 16838 }, // A4 em twips

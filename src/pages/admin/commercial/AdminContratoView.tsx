@@ -206,8 +206,8 @@ export default function AdminContratoView() {
           </Button>
           <Button
             variant="outline"
-            onClick={() =>
-              imprimirContrato(
+            onClick={async () =>
+              await imprimirContrato(
                 contrato.numero_contrato || 'Contrato Speedwork',
                 contrato.content || contrato.observacoes || '',
               )

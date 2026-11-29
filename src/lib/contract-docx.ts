@@ -9,12 +9,15 @@ import {
   AlignmentType,
   BorderStyle,
   Footer,
+  Header,
+  ImageRun,
   PageNumber,
   TextRun,
   UnderlineType,
 } from 'docx'
 import { run, h1, FONT, DARK } from './docx-style'
 import { CONTRATADA, CONTRATO_PADROES } from './contract-speedwork'
+import { carregarContractBranding, type ContractBranding } from './contract-branding'
 import { CONTRATO_V6_CORPO } from './contract-v6-corpo'
 import { ANEXO_I_V6, ANEXO_II_V6, ANEXO_III_V6 } from './contract-v6-anexos'
 import { valorPorExtenso } from './valor-extenso'
@@ -693,6 +696,8 @@ export async function buildContractDocxBlob(
     ...(rodapeAssinaturas ? rodapeAssinaturasParagrafos() : []),
   ]
 
+  const branding = await carregarContractBranding()
+
   const doc = new Document({
     styles: {
       default: {
@@ -702,26 +707,66 @@ export async function buildContractDocxBlob(
     sections: [
       {
         properties: pageProperties,
+        headers: {
+          default: new Header({ children: await headerParagrafos(branding) }),
+        },
         footers: {
-          default: new Footer({
-            children: [
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                children: [
-                  new TextRun({
-                    children: [PageNumber.CURRENT],
-                    size: 18,
-                    color: '6B7280',
-                    font: FONT,
-                  }),
-                ],
-              }),
-            ],
-          }),
+          default: new Footer({ children: footerParagrafos(branding) }),
         },
         children,
       },
     ],
   })
   return Packer.toBlob(doc)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Cabeçalho e rodapé de página (logo de branding + copyright) — .docx
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Logo no header de cada página, carregada de system_data/storage. */
+async function headerParagrafos(branding: ContractBranding): Promise<Paragraph[]> {
+  if (!branding.logoUrl) return [new Paragraph({ children: [] })]
+  try {
+    const resposta = await fetch(branding.logoUrl)
+    if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`)
+    const dados = new Uint8Array(await resposta.arrayBuffer())
+    // PNG/JPG são os formatos suportados pelo storage/media; o tipo vem da URL.
+    const tipo =
+      branding.logoUrl.toLowerCase().endsWith('.jpg') ||
+      branding.logoUrl.toLowerCase().endsWith('.jpeg')
+        ? 'jpg'
+        : 'png'
+    return [
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: [
+          new ImageRun({
+            data: dados,
+            type: tipo,
+            transformation: { width: 160, height: 48 },
+          }),
+        ],
+      }),
+    ]
+  } catch {
+    return [new Paragraph({ children: [] })]
+  }
+}
+
+/** Copyright + nº de página no footer de cada página. */
+function footerParagrafos(branding: ContractBranding): Paragraph[] {
+  return [
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 40 },
+      children: [new TextRun({ text: branding.copyright, size: 14, color: '6B7280', font: FONT })],
+    }),
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      children: [
+        new TextRun({ children: [PageNumber.CURRENT], size: 18, color: '6B7280', font: FONT }),
+      ],
+    }),
+  ]
 }

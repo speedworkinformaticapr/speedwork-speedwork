@@ -1,8 +1,12 @@
-// Fidelidade do documento no navegador e no PDF: o conteúdo de um contrato pode
-// vir como texto puro (gerador V6, parágrafos separados por linha em branco,
-// valores em **negrito**) ou como HTML do RichTextEditor. Em ambos os casos a
-// exibição/impressão usa SEMPRE HTML — nunca injetar o texto cru em innerHTML.
+// Impressão/PDF do contrato, anexos e aditivos: página A4 com margens de 2 cm
+// em todos os lados, logomarca de branding no cabeçalho e linha de copyright
+// no rodapé de CADA página (vindos de system_data via carregarContractBranding).
+// O conteúdo de um contrato pode vir como texto puro (gerador V6, parágrafos
+// separados por linha em branco, valores em **negrito**) ou como HTML do
+// RichTextEditor. Em ambos os casos a exibição/impressão usa SEMPRE HTML —
+// nunca injetar o texto cru em innerHTML.
 import { contractTextoParaHtml } from './contract-docx'
+import { carregarContractBranding } from './contract-branding'
 
 export function contractConteudoParaHtml(conteudo: string): string {
   if (!conteudo) return ''
@@ -15,7 +19,8 @@ export function contractConteudoParaHtml(conteudo: string): string {
  * ("Salvar como PDF" é a saída do próprio diálogo de impressão). A fidelidade
  * do PDF pode variar levemente em relação ao .docx — comunicado na UI.
  */
-export function imprimirContrato(titulo: string, conteudo: string): void {
+export async function imprimirContrato(titulo: string, conteudo: string): Promise<void> {
+  const branding = await carregarContractBranding()
   const janela = window.open('', '_blank', 'width=900,height=1000')
   if (!janela) {
     alert('Permita as janelas de pop-up do navegador para imprimir o contrato.')
@@ -28,7 +33,7 @@ export function imprimirContrato(titulo: string, conteudo: string): void {
 <meta charset="utf-8" />
 <title>${esc(titulo)}</title>
 <style>
-  @page { size: A4; margin: 2.5cm; }
+  @page { size: A4; margin: 2cm; }
   body { font-family: 'Segoe UI', Arial, sans-serif; color: #1F2937; font-size: 11pt; line-height: 1.5; }
   h1 { font-size: 14pt; text-align: center; margin: 0 0 16px; }
   p { margin: 0 0 10px; text-align: justify; }
@@ -40,11 +45,23 @@ export function imprimirContrato(titulo: string, conteudo: string): void {
   h2:first-of-type { page-break-before: avoid; }
   p[data-contract-section^="anexo:"]:not(:first-child) { page-break-before: always; }
   [data-page-break] { page-break-before: always; }
+  /* Cabeçalho/rodapé repetidos em cada página: tabela com thead/tfoot, que o
+     Chrome repete em cada página impressa (margin-boxes de @page não são
+     suportados fora do Paged.js). */
+  .doc-header-footer { width: 100%; display: table; }
+  .doc-header-cell { text-align: center; padding-bottom: 8px; }
+  .doc-footer-cell { text-align: center; font-size: 8pt; color: #6B7280; padding-top: 8px; }
 </style>
 </head>
 <body>
+<table class="doc-header-footer">
+  <thead><tr><td class="doc-header-cell">${branding.logoUrl ? `<img src="${esc(branding.logoUrl)}" alt="Logomarca ${esc(branding.plataforma)}" style="height:48px;max-width:100%;object-fit:contain;" />` : ''}</td></tr></thead>
+  <tbody><tr><td>
 <h1>${esc(titulo)}</h1>
 ${corpo}
+</td></tr></tbody>
+  <tfoot><tr><td class="doc-footer-cell">${esc(branding.copyright)}</td></tr></tfoot>
+</table>
 </body>
 </html>`)
   janela.document.close()
