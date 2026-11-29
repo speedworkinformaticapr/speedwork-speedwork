@@ -46,6 +46,7 @@ import {
 } from 'lucide-react'
 import { SIGNER_ROLES } from '@/lib/contract-signers'
 import { contractConteudoParaHtml } from '@/lib/contract-print'
+import { ContractPagePreview } from '@/components/contracts/ContractPagePreview'
 
 export default function ContractView() {
   const { id } = useParams()
@@ -242,14 +243,14 @@ export default function ContractView() {
                   controlada pela janela (calc(100dvh - 320px)), como o editor do
                   formulário. Cabeçalho e botões da página permanecem visíveis.
                   .contract-doc-editor = mesmo padrão visual do .docx (V6). */}
-              <div
-                className="border rounded-lg p-8 bg-white prose prose-sm max-w-none break-words overflow-y-auto contract-doc-editor"
-                style={{ minHeight: '480px', maxHeight: 'calc(100dvh - 320px)' }}
-                dangerouslySetInnerHTML={{
-                  __html:
-                    contractConteudoParaHtml(contract.content) || 'Nenhum conteúdo disponível.',
-                }}
-              />
+              <ContractPagePreview minHeight="480px" maxHeight="calc(100dvh - 320px)">
+                <div
+                  dangerouslySetInnerHTML={{
+                    __html:
+                      contractConteudoParaHtml(contract.content) || 'Nenhum conteúdo disponível.',
+                  }}
+                />
+              </ContractPagePreview>
             </CardContent>
           </Card>
         </TabsContent>

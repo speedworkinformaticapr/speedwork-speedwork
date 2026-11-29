@@ -20,6 +20,9 @@ export interface ContractSectionEditorProps {
   label: string
   /** ID opcional para o aria-labelledby do editor. */
   labelId?: string
+  /** Visual de página do contrato (margens 2 cm + logo no cabeçalho +
+   *  rodapé de copyright), espelhando .docx e impressão/PDF. */
+  pagePreview?: boolean
 }
 
 /**
@@ -33,44 +36,60 @@ export interface ContractSectionEditorHandle {
 export const ContractSectionEditor = React.forwardRef<
   ContractSectionEditorHandle,
   ContractSectionEditorProps
->(({ value, onChange, disabled, minHeight, maxHeight, contentClassName, label, labelId }, ref) => {
-  const editorRef = React.useRef<HTMLDivElement | null>(null)
-
-  React.useImperativeHandle(ref, () => ({
-    insertHtml: (html: string) => {
-      const el = editorRef.current
-      if (!el) return
-      el.focus()
-      document.execCommand('insertHTML', false, html)
-      if (onChange) onChange(el.innerHTML)
+>(
+  (
+    {
+      value,
+      onChange,
+      disabled,
+      minHeight,
+      maxHeight,
+      contentClassName,
+      label,
+      labelId,
+      pagePreview,
     },
-  }))
+    ref,
+  ) => {
+    const editorRef = React.useRef<HTMLDivElement | null>(null)
 
-  return (
-    <div className="flex flex-col xl:flex-row gap-4 items-start">
-      <div className="flex-1 min-w-0 w-full">
-        <RichTextEditor
-          ref={editorRef}
-          value={value}
-          onChange={onChange}
-          disabled={disabled}
-          minHeight={minHeight}
-          maxHeight={maxHeight}
-          contentClassName={contentClassName}
-          aria-label={label}
-          aria-labelledby={labelId}
+    React.useImperativeHandle(ref, () => ({
+      insertHtml: (html: string) => {
+        const el = editorRef.current
+        if (!el) return
+        el.focus()
+        document.execCommand('insertHTML', false, html)
+        if (onChange) onChange(el.innerHTML)
+      },
+    }))
+
+    return (
+      <div className="flex flex-col xl:flex-row gap-4 items-start">
+        <div className="flex-1 min-w-0 w-full">
+          <RichTextEditor
+            ref={editorRef}
+            value={value}
+            onChange={onChange}
+            disabled={disabled}
+            minHeight={minHeight}
+            maxHeight={maxHeight}
+            contentClassName={contentClassName}
+            pagePreview={pagePreview}
+            aria-label={label}
+            aria-labelledby={labelId}
+          />
+        </div>
+        <ContractVariablesPanel
+          className="xl:w-80 w-full shrink-0"
+          texto={value || ''}
+          onInserir={(ph) => {
+            editorRef.current?.focus()
+            document.execCommand('insertHTML', false, ph)
+            if (onChange && editorRef.current) onChange(editorRef.current.innerHTML)
+          }}
         />
       </div>
-      <ContractVariablesPanel
-        className="xl:w-80 w-full shrink-0"
-        texto={value || ''}
-        onInserir={(ph) => {
-          editorRef.current?.focus()
-          document.execCommand('insertHTML', false, ph)
-          if (onChange && editorRef.current) onChange(editorRef.current.innerHTML)
-        }}
-      />
-    </div>
-  )
-})
+    )
+  },
+)
 ContractSectionEditor.displayName = 'ContractSectionEditor'

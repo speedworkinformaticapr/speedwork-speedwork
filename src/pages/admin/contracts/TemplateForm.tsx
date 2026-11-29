@@ -264,6 +264,7 @@ export default function AdminTemplateForm() {
                     minHeight="480px"
                     maxHeight="calc(100dvh - 380px)"
                     contentClassName="contract-doc-editor"
+                    pagePreview
                     label="Conteúdo do Contrato"
                     labelId="conteudo-titulo"
                   />
@@ -297,6 +298,7 @@ export default function AdminTemplateForm() {
                       minHeight="480px"
                       maxHeight="calc(100dvh - 380px)"
                       contentClassName="contract-doc-editor"
+                      pagePreview
                       label={`Conteúdo do ${anexo.title || tituloAbaAnexo(i + 1)}`}
                       labelId={`conteudo-anexo-${i + 1}`}
                     />

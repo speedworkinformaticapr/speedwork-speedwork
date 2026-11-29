@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom'
 import { supabase } from '@/lib/supabase/client'
 import { downloadContractDocx } from '@/lib/contract-docx-download'
 import { imprimirContrato, contractConteudoParaHtml } from '@/lib/contract-print'
+import { ContractPagePreview } from '@/components/contracts/ContractPagePreview'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { toast } from '@/hooks/use-toast'
@@ -232,13 +233,13 @@ export default function AdminContratoView() {
               controlada pela janela (calc(100dvh - 320px)), como no editor do
               formulário. Cabeçalho e botões da página permanecem visíveis.
               .contract-doc-editor = mesmo padrão visual do .docx (V6). */}
-            <div
-              className="bg-muted/20 p-4 rounded-md border prose prose-sm dark:prose-invert max-w-none break-words overflow-y-auto contract-doc-editor"
-              style={{ minHeight: '320px', maxHeight: 'calc(100dvh - 320px)' }}
-              dangerouslySetInnerHTML={{
-                __html: contractConteudoParaHtml(contrato.content || contrato.observacoes || ''),
-              }}
-            ></div>
+            <ContractPagePreview minHeight="320px" maxHeight="calc(100dvh - 320px)">
+              <div
+                dangerouslySetInnerHTML={{
+                  __html: contractConteudoParaHtml(contrato.content || contrato.observacoes || ''),
+                }}
+              />
+            </ContractPagePreview>
           </CardContent>
         </Card>
       )}

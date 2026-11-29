@@ -645,6 +645,7 @@ export default function AdminContratoForm() {
             minHeight="480px"
             maxHeight="calc(100dvh - 320px)"
             contentClassName="contract-doc-editor"
+            pagePreview
             aiContext="Cláusulas contratuais e anexos de um contrato de serviço Speedwork"
           />
           <div className="space-y-2">

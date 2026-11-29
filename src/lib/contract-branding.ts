@@ -25,23 +25,20 @@ function montarCopyright(plataforma: string, cnpj: string): string {
 
 /**
  * Carrega logo + copyright de system_data (mesma linha que alimenta o site).
- * Ordem da logo: logo_url → browser_icon_url → favicon_url (o que o Admin
- * usa na sidebar). Devolve logoUrl null e logoCampo explicativo quando não há
- * imagem de branding cadastrada.
+ * A coluna da logomarca é logo_url (confirmada no banco); fallback para
+ * browser_icon_url quando a principal não estiver preenchida. Devolve
+ * logoUrl null e logoCampo explicativo quando não há imagem de branding.
  */
 export async function carregarContractBranding(): Promise<ContractBranding> {
   try {
     const { data } = await supabase
       .from('system_data')
-      .select('logo_url, browser_icon_url, favicon_url, platform_name, razao_social, cnpj')
+      .select('logo_url, browser_icon_url, platform_name, razao_social, cnpj')
       .limit(1)
       .maybeSingle()
 
     const campoLogo =
-      (data?.logo_url && 'logo_url') ||
-      (data?.browser_icon_url && 'browser_icon_url') ||
-      (data?.favicon_url && 'favicon_url') ||
-      ''
+      (data?.logo_url && 'logo_url') || (data?.browser_icon_url && 'browser_icon_url') || ''
     const logoUrl = campoLogo ? ((data as any)[campoLogo] as string) : null
 
     // Descarta data: URI (base64 colado) — regra de branding do schema.

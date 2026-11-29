@@ -1,7 +1,9 @@
-// Geração do .docx do contrato — página A4, margens de 2,5 cm, parágrafos
-// justificados com respiro, títulos de cláusula em negrito, subalíneas
-// (a), b), i.)) com recuo, listas <ul>/<ol> do editor preservadas e cada
-// anexo começando em página nova (PageBreak).
+// Geração do .docx do contrato — página A4, margens de 2 cm em todos os lados
+// (contract-format.ts, MARGEM_TWIPS), logomarca de branding no cabeçalho e
+// linha de copyright no rodapé de CADA página (vindos de system_data via
+// carregarContractBranding), parágrafos justificados com respiro, títulos de
+// cláusula em negrito, subalíneas (a), b), i.)) com recuo, listas <ul>/<ol> do
+// editor preservadas e cada anexo começando em página nova (PageBreak).
 import {
   Document,
   Packer,

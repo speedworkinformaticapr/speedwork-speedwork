@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase/client'
 import { useToast } from '@/hooks/use-toast'
+import { carregarContractBranding } from '@/lib/contract-branding'
 
 export interface RichTextEditorProps extends Omit<
   React.HTMLAttributes<HTMLDivElement>,
@@ -40,6 +41,9 @@ export interface RichTextEditorProps extends Omit<
   maxHeight?: string
   /** Classe extra para a área de texto (defaultEditorStyles do contrato). */
   contentClassName?: string
+  /** Visual de página do contrato: margens de 2 cm, logo de branding no
+   *  cabeçalho e rodapé de copyright (system_data) dentro da área de texto. */
+  pagePreview?: boolean
 }
 
 export const RichTextEditor = React.forwardRef<HTMLDivElement, RichTextEditorProps>(
@@ -55,6 +59,7 @@ export const RichTextEditor = React.forwardRef<HTMLDivElement, RichTextEditorPro
       minHeight,
       maxHeight,
       contentClassName,
+      pagePreview = false,
       variables,
       ...props
     },
@@ -63,6 +68,21 @@ export const RichTextEditor = React.forwardRef<HTMLDivElement, RichTextEditorPro
     const internalRef = React.useRef<HTMLDivElement>(null)
     const [isGenerating, setIsGenerating] = React.useState(false)
     const { toast } = useToast()
+    // Branding (logo + copyright) para o visual de página do contrato.
+    const [pageBranding, setPageBranding] = React.useState<Awaited<
+      ReturnType<typeof carregarContractBranding>
+    > | null>(null)
+
+    React.useEffect(() => {
+      if (!pagePreview) return
+      let ativo = true
+      carregarContractBranding().then((b) => {
+        if (ativo) setPageBranding(b)
+      })
+      return () => {
+        ativo = false
+      }
+    }, [pagePreview])
 
     React.useImperativeHandle(ref, () => internalRef.current as HTMLDivElement)
 
@@ -355,11 +375,40 @@ export const RichTextEditor = React.forwardRef<HTMLDivElement, RichTextEditorPro
           style={{ minHeight: minHeight || undefined, maxHeight: maxHeight || undefined }}
           className={cn(
             'p-3 min-h-[150px] outline-none prose prose-sm max-w-none dark:prose-invert break-words overflow-y-auto',
+            pagePreview && 'contract-page-preview',
             disabled && 'opacity-50 cursor-not-allowed bg-muted',
             contentClassName,
           )}
           {...props}
-        />
+        >
+          {/* Visual de página: cabeçalho com a logomarca de branding e rodapé
+              com a linha de copyright (iguais ao .docx e à impressão/PDF).
+              Fora do fluxo (pointer-events none) para não atrapalhar o
+              contentEditable — o texto editável fica entre eles. */}
+          {pagePreview && (
+            <>
+              <div
+                className="contract-page-header mb-6 pointer-events-none select-none"
+                contentEditable={false}
+              >
+                {pageBranding?.logoUrl && (
+                  <img
+                    src={pageBranding.logoUrl}
+                    alt={`Logomarca ${pageBranding.plataforma}`}
+                    width={160}
+                    height={48}
+                  />
+                )}
+              </div>
+              <div
+                className="contract-page-footer pointer-events-none select-none"
+                contentEditable={false}
+              >
+                {pageBranding?.copyright}
+              </div>
+            </>
+          )}
+        </div>
       </div>
     )
   },

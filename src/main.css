@@ -192,6 +192,34 @@
     font-weight: bold;
     margin-top: 20px;
   }
+
+  /* Visual de página do documento do contrato (margens de 2 cm, logo no
+     cabeçalho e rodapé de copyright de cada página) — espelha o .docx
+     (contract-format/contract-docx) e a impressão/PDF (contract-print).
+     Usado nas visualizações (tela do modelo, Editar Modelo e formulário).
+     A rolagem interna e a barra sticky do editor NÃO mudam. */
+  .contract-page-preview {
+    border: 1px solid #e2e8f0;
+    background-color: #ffffff;
+    padding: 2cm;
+    box-sizing: border-box;
+  }
+  .contract-page-header,
+  .contract-page-footer {
+    text-align: center;
+  }
+  .contract-page-header img {
+    height: 48px;
+    max-width: 100%;
+    object-fit: contain;
+  }
+  .contract-page-footer {
+    margin-top: 24px;
+    border-top: 1px solid #e2e8f0;
+    padding-top: 6px;
+    font-size: 8pt;
+    color: #6b7280;
+  }
 }
 
 @media print {
