@@ -22,6 +22,7 @@ const RE = /<p data-contract-section="([^"]*)">([\s\S]*?)<\/p>/g
  * contrato e as demais são os anexos, detectados no texto V6 por títulos
  * "ANEXO <n> – ..." (texto puro) ou no HTML já salvo pelo editor (atributo
  * data-contract-section). Texto sem marcador vira HTML via contractTextoParaHtml.
+ * O separador "– título" é opcional: um "ANEXO II" seco também abre seção.
  */
 export function splitContractSections(content: string): ContractSection[] {
   if (!content) return [{ key: 'contrato', title: 'Contrato', html: '' }]
@@ -39,20 +40,59 @@ export function splitContractSections(content: string): ContractSection[] {
     })
   }
 
+  // HTML do editor (contrato instanciado): divide pelos títulos <h2>ANEXO …</h2>
+  // — cada anexo vira uma seção começando no próprio h2 (a quebra de página
+  // data-page-break que o precede fica no corpo, sem efeito visual nas telas).
+  if (/<[a-z][\s\S]*>/i.test(content)) {
+    const pedacos = content.split(
+      /(?=(?:<div[^>]*data-page-break[^>]*>\s*<\/div>\s*)?<h2[^>]*>ANEXO\s)/i,
+    )
+    const secoesHtml: ContractSection[] = []
+    let n = 0
+    for (const pedaco of pedacos) {
+      const tituloMatch = pedaco.match(
+        /<h2[^>]*>\s*ANEXO\s+([IVXLC]+|\d+)(?:\s*[–-]\s*([^<]*))?<\/h2>/i,
+      )
+      if (tituloMatch && secoesHtml.length > 0) {
+        n += 1
+        const rotulo = /^ANEXO\s(\d+)/i.test(tituloMatch[0])
+          ? tituloMatch[1]
+          : String(romanToInt(tituloMatch[1].toUpperCase()))
+        const descricao = (tituloMatch[2] || '').trim()
+        secoesHtml.push({
+          key: `anexo:${n}`,
+          title: descricao ? `ANEXO ${rotulo} – ${descricao}` : `ANEXO ${rotulo}`,
+          html: pedaco,
+        })
+        continue
+      }
+      secoesHtml.push({
+        key: 'contrato',
+        title: 'Contrato',
+        html: secoesHtml.some((s) => s.key === 'contrato')
+          ? (secoesHtml[0].html += pedaco)
+          : pedaco,
+      })
+    }
+    return secoesHtml
+  }
+
   const texto = contractTextoParaHtml(content)
   const blocos = texto.split(/(?=<h2>ANEXO\s)/i)
   const secoes: ContractSection[] = []
   let anexoN = 0
   for (const bloco of blocos) {
     const tituloMatch = bloco.match(/<h2>ANEXO\s([IVXLC]+|\d+)\s*[–-]\s*([^<]*)<\/h2>/i)
-    if (tituloMatch) {
+    const tituloMatchLargo = tituloMatch || bloco.match(/<h2>ANEXO\s([IVXLC]+|\d+)\s*<\/h2>/i)
+    if (tituloMatchLargo) {
       anexoN += 1
-      const numeroTitulo = /^ANEXO\s(\d+)/i.test(tituloMatch[0])
-        ? tituloMatch[1]
-        : String(romanToInt(tituloMatch[1].toUpperCase()))
+      const numeroTitulo = /^ANEXO\s(\d+)/i.test(tituloMatchLargo[0])
+        ? tituloMatchLargo[1]
+        : String(romanToInt(tituloMatchLargo[1].toUpperCase()))
+      const descricao = (tituloMatchLargo[2] || '').trim()
       secoes.push({
         key: `anexo:${anexoN}`,
-        title: `ANEXO ${numeroTitulo} – ${tituloMatch[2].trim()}`,
+        title: descricao ? `ANEXO ${numeroTitulo} – ${descricao}` : `ANEXO ${numeroTitulo}`,
         html: bloco,
       })
       continue

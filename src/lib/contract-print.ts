@@ -11,7 +11,17 @@ import { carregarContractBranding } from './contract-branding'
 export function contractConteudoParaHtml(conteudo: string): string {
   if (!conteudo) return ''
   const temTag = /<[a-z][\s\S]*>/i.test(conteudo)
-  return temTag ? marcarTitulo(conteudo) : contractTextoParaHtml(conteudo)
+  return temTag ? marcarTitulo(marcarAnexos(conteudo)) : contractTextoParaHtml(conteudo)
+}
+
+/**
+ * Marca cada título de anexo embutido (h2 "ANEXO …") com .anexo-titulo — a
+ * impressão/PDF aplica page-break-before: always nele, garantindo que cada
+ * anexo comece em PÁGINA NOVA mesmo quando a marcação data-page-break que o
+ * gerador V6 insere se perdeu na edição.
+ */
+export function marcarAnexos(html: string): string {
+  return html.replace(/<h2([^>]*)>(\s*ANEXO\s)/gi, '<h2$1 class="anexo-titulo">$2')
 }
 
 /**
@@ -57,6 +67,9 @@ export async function imprimirContrato(titulo: string, conteudo: string): Promis
   h2:first-of-type { page-break-before: avoid; }
   p[data-contract-section^="anexo:"]:not(:first-child) { page-break-before: always; }
   [data-page-break] { page-break-before: always; }
+  /* Anexos embutidos no content (h2 "ANEXO …") começam em página nova —
+     garantido aqui mesmo quando a marcação data-page-break se perdeu. */
+  h2.anexo-titulo { page-break-before: always; }
   /* Cabeçalho/rodapé repetidos em cada página: tabela com thead/tfoot, que o
      Chrome repete em cada página impressa (margin-boxes de @page não são
      suportados fora do Paged.js). */

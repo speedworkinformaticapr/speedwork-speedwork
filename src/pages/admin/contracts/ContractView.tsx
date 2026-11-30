@@ -46,7 +46,7 @@ import {
 } from 'lucide-react'
 import { SIGNER_ROLES } from '@/lib/contract-signers'
 import { contractConteudoParaHtml } from '@/lib/contract-print'
-import { ContractPagePreview } from '@/components/contracts/ContractPagePreview'
+import { ContractSectionsTabs } from '@/components/contracts/ContractSectionsTabs'
 
 export default function ContractView() {
   const { id } = useParams()
@@ -239,18 +239,15 @@ export default function ContractView() {
               <CardTitle>Conteúdo do Contrato</CardTitle>
             </CardHeader>
             <CardContent>
-              {/* ROLAGEM SÓ NO TEXTO: quem rola é a área do contrato, com altura
-                  controlada pela janela (calc(100dvh - 320px)), como o editor do
-                  formulário. Cabeçalho e botões da página permanecem visíveis.
-                  .contract-doc-editor = mesmo padrão visual do .docx (V6). */}
-              <ContractPagePreview minHeight="480px" maxHeight="calc(100dvh - 320px)">
-                <div
-                  dangerouslySetInnerHTML={{
-                    __html:
-                      contractConteudoParaHtml(contract.content) || 'Nenhum conteúdo disponível.',
-                  }}
-                />
-              </ContractPagePreview>
+              {/* GUIAS COMO NO EDITAR MODELO: 1ª aba o corpo, depois uma aba por
+                 anexo (splitContractSections). ROLAGEM SÓ NO TEXTO: quem rola é
+                 a área do contrato (maxHeight), com o cabeçalho e os botões da
+                 página sempre visíveis. */}
+              <ContractSectionsTabs
+                conteudo={contract.content || ''}
+                minHeight="480px"
+                maxHeight="calc(100dvh - 320px)"
+              />
             </CardContent>
           </Card>
         </TabsContent>

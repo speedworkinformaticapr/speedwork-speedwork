@@ -51,6 +51,7 @@ import {
   type ClienteDocInfo,
 } from '@/lib/contract-form-doc'
 import { fetchSigners, saveSigners, type SignerRow } from '@/lib/contract-signers'
+import { ContratoEditorGuias } from '@/components/contracts/ContratoEditorGuias'
 
 export default function AdminContratoForm() {
   const { id } = useParams()
@@ -633,20 +634,17 @@ export default function AdminContratoForm() {
             formulário em negrito. Ajuste manualmente pelo editor (negrito, itálico, listas) antes
             de salvar.
           </p>
-          {/* ROLAGEM SÓ NO TEXTO: quem rola é a área do contrato (maxHeight no
-              editor). A barra de botões é sticky no topo do editor e não é
-              escondida pela rolagem; o restante da página permanece visível. */}
-          <RichTextEditor
-            value={content}
-            onChange={(v) => {
+          {/* GUIAS COMO NO EDITAR MODELO: 1ª aba o corpo do contrato, depois uma
+              aba por anexo (splitContractSections do conteúdo integral). ROLAGEM
+              SÓ NO TEXTO: quem rola é a área do contrato (maxHeight no editor). A
+              barra de botões é sticky no topo do editor e não é escondida pela
+              rolagem; o restante da página permanece visível. */}
+          <ContratoEditorGuias
+            content={content}
+            setContent={(v) => {
               setContent(v)
               setContentEditada(true)
             }}
-            minHeight="480px"
-            maxHeight="calc(100dvh - 320px)"
-            contentClassName="contract-doc-editor"
-            pagePreview
-            aiContext="Cláusulas contratuais e anexos de um contrato de serviço Speedwork"
           />
           <div className="space-y-2">
             <Label>Observações e Termos Adicionais</Label>
