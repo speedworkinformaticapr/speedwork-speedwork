@@ -270,7 +270,12 @@
     font-weight: bold;
     font-size: 14pt;
   }
-  .contract-page-header,
+  /* Cabeçalho à ESQUERDA: logomarca no canto esquerdo do topo da folha —
+     mesmo alinhamento da impressão/PDF (.doc-header-cell) e do .docx
+     (headerParagrafos com AlignmentType.LEFT). Rodapé permanece centrado. */
+  .contract-page-header {
+    text-align: left;
+  }
   .contract-page-footer {
     text-align: center;
   }

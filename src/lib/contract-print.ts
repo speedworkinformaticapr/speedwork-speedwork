@@ -74,7 +74,10 @@ export async function imprimirContrato(titulo: string, conteudo: string): Promis
      Chrome repete em cada página impressa (margin-boxes de @page não são
      suportados fora do Paged.js). */
   .doc-header-footer { width: 100%; display: table; }
-  .doc-header-cell { text-align: center; padding-bottom: 8px; }
+  /* Cabeçalho à ESQUERDA: logomarca da Speedwork no canto esquerdo do topo de
+     todas as páginas — igual à visualização em tela (.contract-page-header)
+     e ao .docx (headerParagrafos com AlignmentType.LEFT). */
+  .doc-header-cell { text-align: left; padding-bottom: 8px; }
   .doc-footer-cell { text-align: center; font-size: 8pt; color: #6B7280; padding-top: 8px; }
 </style>
 </head>

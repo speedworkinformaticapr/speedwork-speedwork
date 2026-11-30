@@ -29,7 +29,7 @@ import {
   CONTRACT_STATUS_LABEL,
   contractStatusBadgeClass,
 } from '@/lib/contract-status'
-import { contratoV6Texto } from '@/lib/contract-docx'
+import { contratoV6TextoDoModelo } from '@/lib/contract-docx'
 import { downloadContractDocx } from '@/lib/contract-docx-download'
 import { contractConteudoParaHtml, imprimirContrato } from '@/lib/contract-print'
 import {
@@ -251,7 +251,7 @@ export default function AdminContratoForm() {
         dataFim: form.data_fim,
         plano,
       })
-      return contratoV6Texto(data)
+      return contratoV6TextoDoModelo(data)
     } finally {
       setGerando(false)
     }
@@ -631,8 +631,9 @@ export default function AdminContratoForm() {
           </div>
           <p className="text-xs text-muted-foreground">
             "Gerar contrato V6" monta as 18 cláusulas + Anexos I, II e III com os dados do
-            formulário em negrito. Ajuste manualmente pelo editor (negrito, itálico, listas) antes
-            de salvar.
+            formulário em negrito — Anexos II e III seguem o que está configurado no modelo SGC4WEB
+            - V6 (anexo excluído lá não é gerado aqui). Ajuste manualmente pelo editor (negrito,
+            itálico, listas) antes de salvar.
           </p>
           {/* GUIAS COMO NO EDITAR MODELO: 1ª aba o corpo do contrato, depois uma
               aba por anexo (splitContractSections do conteúdo integral). ROLAGEM

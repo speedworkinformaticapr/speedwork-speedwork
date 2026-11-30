@@ -20,6 +20,7 @@ import {
 import { run, h1, FONT, DARK } from './docx-style'
 import { CONTRATADA, CONTRATO_PADROES } from './contract-speedwork'
 import { carregarContractBranding, type ContractBranding } from './contract-branding'
+import { supabase } from '@/lib/supabase/client'
 import { CONTRATO_V6_CORPO } from './contract-v6-corpo'
 import { ANEXO_I_V6, ANEXO_II_V6, ANEXO_III_V6 } from './contract-v6-anexos'
 import { valorPorExtenso } from './valor-extenso'
@@ -326,6 +327,104 @@ export function fillPlaceholders(texto: string, data: ContractDocData, negrito =
 export function contratoV6Texto(data: ContractDocData): string {
   const integral = [CONTRATO_V6_CORPO, ANEXO_I_V6, ANEXO_II_V6, ANEXO_III_V6].join('\n\n')
   return fillPlaceholders(integral, data, true)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Anexos do modelo na geração V6: a Editar Modelo é a autoridade sobre quais
+// anexos existem (linhas em contract_annexes do modelo SGC4WEB - V6). Anexo
+// excluído do modelo não é mais gerado nos novos contratos. O Anexo I (ficha
+// de limites do plano) é sempre gerado — não tem guia própria no modelo.
+// A correspondência é pela DESCRIÇÃO do título ("Anexo 1 – Acordo de
+// Tratamento…" no modelo = "ANEXO II – ACORDO DE TRATAMENTO…" no gerador),
+// não pelo número do rótulo.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const MODELO_V6_NOME = 'SGC4WEB - V6'
+const ANEXOS_V6_CONDICIONAIS = [ANEXO_II_V6, ANEXO_III_V6]
+
+function normalizarTexto(texto: string): string {
+  return texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Descrição do título "ANEXO II – X" do gerador V6, normalizada. */
+function descricaoAnexoV6(linhaTitulo: string): string {
+  const primeira = linhaTitulo.split('\n')[0].trim()
+  return normalizarTexto(primeira.replace(/^ANEXO\s+(?:[IVXLC]+|\d+)\s*[–-]\s*/i, ''))
+}
+
+/** Descrição no h2 do anexo do modelo ("Anexo 1 – X"), normalizada. */
+function descricaoAnexoModelo(content: string): string | null {
+  const m = content.match(/<h2[^>]*>\s*ANEXO\s+(?:[IVXLC]+|\d+)\s*[–-]\s*([^<]+)<\/h2>/i)
+  return m ? normalizarTexto(m[1]) : null
+}
+
+/** Descrições ativas dos anexos do modelo (linhas COM conteúdo em
+ * contract_annexes). null = modelo não localizado. */
+async function descricoesAnexosAtivosDoModelo(): Promise<Set<string> | null> {
+  const { data: modelo } = await supabase
+    .from('contract_templates')
+    .select('id')
+    .eq('name', MODELO_V6_NOME)
+    .limit(1)
+    .maybeSingle()
+  if (!modelo) return null
+  const { data: linhas } = await supabase
+    .from('contract_annexes')
+    .select('content')
+    .eq('contract_id', modelo.id)
+  const ativos = new Set<string>()
+  for (const linha of ((linhas as { content: string | null }[]) || []).filter((l) =>
+    (l.content || '').trim(),
+  )) {
+    const descricao = descricaoAnexoModelo((linha.content || '').trim())
+    if (descricao) ativos.add(descricao)
+  }
+  return ativos
+}
+
+/**
+ * Texto integral do contrato V6 (corpo + Anexos I/II/III) já preenchido,
+ * consultando o modelo: anexo excluído na Editar Modelo (sem linha ativa em
+ * contract_annexes) não é gerado nos novos contratos. Sem modelo localizado,
+ * ou com anexos de descrição não reconhecida, gera o V6 integral.
+ */
+export async function contratoV6TextoDoModelo(data: ContractDocData): Promise<string> {
+  const integral = [CONTRATO_V6_CORPO, ANEXO_I_V6, ...ANEXOS_V6_CONDICIONAIS].join('\n\n')
+  const preenchido = fillPlaceholders(integral, data, true)
+  const ativos = await descricoesAnexosAtivosDoModelo()
+  if (!ativos) return preenchido
+
+  const geradas = ANEXOS_V6_CONDICIONAIS.map(descricaoAnexoV6)
+  // Modelo sem nenhum anexo configurado: os condicionais não são gerados.
+  if (ativos.size === 0) return filtrarAnexosExcluidos(preenchido, new Set(geradas))
+  // Anexos do modelo com descrições fora do padrão V6: sem mapeamento seguro,
+  // mantém o gerador integral (comportamento anterior).
+  if (!geradas.some((d) => ativos.has(d))) return preenchido
+  const excluidas = new Set(geradas.filter((d) => !ativos.has(d)))
+  return filtrarAnexosExcluidos(preenchido, excluidas)
+}
+
+/** Remove do texto os blocos dos anexos cujas descrições estão excluídas
+ * (do título "ANEXO …" até o próximo título de anexo ou o fim). */
+function filtrarAnexosExcluidos(texto: string, excluidas: Set<string>): string {
+  if (excluidas.size === 0) return texto
+  const blocos = texto.split(/\n{2,}/)
+  const saida: string[] = []
+  let pulando = false
+  for (const bloco of blocos) {
+    const primeiraLinha = bloco.split('\n')[0].trim()
+    if (/^ANEXO\s/i.test(primeiraLinha)) {
+      pulando = excluidas.has(descricaoAnexoV6(primeiraLinha))
+      if (pulando) continue
+    }
+    if (!pulando) saida.push(bloco)
+  }
+  return saida.join('\n\n')
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -741,7 +840,9 @@ async function headerParagrafos(branding: ContractBranding): Promise<Paragraph[]
         : 'png'
     return [
       new Paragraph({
-        alignment: AlignmentType.CENTER,
+        // Cabeçalho à ESQUERDA: logo no canto esquerdo do topo de cada página,
+        // igual à impressão/PDF (.doc-header-cell) e às telas (.contract-page-header).
+        alignment: AlignmentType.LEFT,
         children: [
           new ImageRun({
             data: dados,
