@@ -55,7 +55,11 @@ export async function imprimirContrato(titulo: string, conteudo: string): Promis
 <meta charset="utf-8" />
 <title>${esc(titulo)}</title>
 <style>
+  /* MARGENS DE 2 CM: @page em todos os lados; html/body SEM margem própria
+     para não somar nem subtrair espaço — a primeira página começa a 2 cm da
+     borda (o cabeçalho com a logo ocupa o topo DENTRO dessa margem). */
   @page { size: A4; margin: 2cm; }
+  html, body { margin: 0; padding: 0; }
   body { font-family: 'Segoe UI', Arial, sans-serif; color: #1F2937; font-size: 11pt; line-height: 1.5; }
   h1 { font-size: 14pt; text-align: center; margin: 0 0 16px; }
   p { margin: 0 0 10px; text-align: justify; }
@@ -73,7 +77,11 @@ export async function imprimirContrato(titulo: string, conteudo: string): Promis
   /* Cabeçalho/rodapé repetidos em cada página: tabela com thead/tfoot, que o
      Chrome repete em cada página impressa (margin-boxes de @page não são
      suportados fora do Paged.js). */
-  .doc-header-footer { width: 100%; display: table; }
+  .doc-header-footer { width: 100%; display: table; border-collapse: collapse; }
+  td { padding: 0; }
+  /* Nada de margem colapsada no topo do conteúdo: a página começa exatamente
+     a 2 cm da borda, com o h1 do título dentro da área útil. */
+  tbody > tr > td > :first-child { margin-top: 0; }
   /* Cabeçalho à ESQUERDA: logomarca da Speedwork no canto esquerdo do topo de
      todas as páginas — igual à visualização em tela (.contract-page-header)
      e ao .docx (headerParagrafos com AlignmentType.LEFT). */

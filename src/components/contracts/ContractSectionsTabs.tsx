@@ -1,10 +1,11 @@
-// Guias de seções do contrato nas telas de visualização e no editor do
-// formulário: divide o conteúdo integral (contratos.content, que embute os
-// anexos) com splitContractSections e mostra a primeira aba como corpo do
-// contrato e uma aba por anexo — o mesmo padrão da tela Editar Modelo.
-// Visual de página integral (papel branco, margens 2 cm, logo no cabeçalho e
-// rodapé de copyright) via ContractPagePreview; a rolagem continua interna.
-import { useState, useEffect } from 'react'
+// Guias de seções do contrato nas telas de visualização: divide o conteúdo
+// integral (contratos.content, que embute os anexos) com splitContractSections
+// e mostra a primeira aba como corpo do contrato e uma aba por anexo — o mesmo
+// padrão da tela Editar Modelo. O contêiner segue o TEMA do app (sem papel
+// branco em tela); a rolagem continua interna. REGRA DE OURO: o corpo NUNCA
+// fica vazio — se o split de seções falhar, o documento inteiro aparece na
+// guia "Corpo do Contrato".
+import { useState, useEffect, useMemo } from 'react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Loader2 } from 'lucide-react'
 import { splitContractSections, type ContractSection } from '@/lib/contract-annex-sections'
@@ -18,6 +19,14 @@ export interface ContractSectionsTabsProps {
   conteudo: string
   minHeight?: string
   maxHeight?: string
+}
+
+/** Texto visível de um trecho HTML (sem tags/nbsp) — usado para detectar corpo vazio. */
+function textoVisivel(html: string): string {
+  return (html || '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .trim()
 }
 
 /**
@@ -35,7 +44,17 @@ export function ContractSectionsTabs({
   useEffect(() => {
     // contractTextoParaHtml (dentro do split) é síncrono; o estado serve para
     // não reprocessar a divisão a cada render do pai.
-    setSecoes(splitContractSections(contractConteudoParaHtml(conteudo || '')))
+    const html = contractConteudoParaHtml(conteudo || '')
+    const divididas = splitContractSections(html)
+    const corpo = divididas.find((s) => s.key === 'contrato')
+    // FALLBACK (nunca esconder o documento): split falhou, não encontrou o
+    // corpo ou o corpo veio vazio com conteúdo existente → o documento INTEIRO
+    // vai para a guia "Corpo do Contrato".
+    if (!corpo || (textoVisivel(corpo.html).length === 0 && textoVisivel(html).length > 0)) {
+      setSecoes([{ key: 'contrato', title: 'Contrato', html }])
+    } else {
+      setSecoes(divididas)
+    }
     setAbaAtiva(ABA_CORPO)
   }, [conteudo])
 
@@ -67,7 +86,13 @@ export function ContractSectionsTabs({
       </TabsList>
 
       {secoes.map((secao) => (
-        <TabsContent key={secao.key} value={secao.key} className="mt-4">
+        <TabsContent
+          key={secao.key}
+          // O corpo tem key 'contrato' no split, mas a guia ativa é 'corpo' —
+          // mapear, senão o Radix nunca exibe o conteúdo do corpo.
+          value={secao.key === 'contrato' ? ABA_CORPO : secao.key}
+          className="mt-4"
+        >
           <ContractPagePreview minHeight={minHeight} maxHeight={maxHeight}>
             {/* O corpo mantém o título centralizado do contrato; cada anexo já
                 traz o próprio h2 "ANEXO …" no início do seu trecho (a

@@ -175,7 +175,7 @@
     font-family: 'Segoe UI', Arial, sans-serif;
     font-size: 11pt;
     line-height: 1.5;
-    color: #1f2937;
+    color: var(--contract-ink, #1f2937);
   }
   .contract-doc-editor p,
   .contract-doc-editor li {
@@ -198,18 +198,25 @@
      (contract-format/contract-docx) e a impressão/PDF (contract-print).
      Usado nas visualizações (tela do modelo, Editar Modelo e formulário).
      A rolagem interna e a barra sticky do editor NÃO mudam.
-     PAPEL SEMPRE BRANCO: cor escura fixa (#1F2937, padrão do .docx) mesmo
-     em tema escuro — com !important para vencer o prose dark:prose-invert
-     que chega pelas classes das telas. */
+     SEM PAPEL BRANCO EM TELA (reverte a v0.0.579): fundo transparente, o
+     contêiner segue o tema do app. Papel branco só na impressão/PDF e no
+     .docx. A tipografia do modelo (Segoe UI 11pt, justificado, títulos em
+     negrito) é mantida SEMPRE; a cor do texto é --contract-ink:
+     #1F2937 no tema claro e a cor de texto do tema no escuro — nunca uma
+     cor que apague o contraste. */
   .contract-page-preview {
-    border: 1px solid #e2e8f0;
-    background-color: #ffffff;
+    --contract-ink: #1f2937;
+    border: 1px solid hsl(var(--border));
+    background-color: transparent;
     padding: 2cm;
     box-sizing: border-box;
     font-family: 'Segoe UI', Arial, sans-serif;
     font-size: 11pt !important;
     line-height: 1.5 !important;
-    color: #1f2937 !important;
+    color: var(--contract-ink) !important;
+  }
+  .dark .contract-page-preview {
+    --contract-ink: hsl(var(--foreground));
   }
   .contract-page-preview
     :is(
@@ -237,7 +244,7 @@
       dd,
       figcaption
     ) {
-    color: #1f2937;
+    color: var(--contract-ink);
   }
   .contract-page-preview p {
     margin: 0 0 10px;
@@ -286,7 +293,7 @@
   }
   .contract-page-footer {
     margin-top: 24px;
-    border-top: 1px solid #e2e8f0;
+    border-top: 1px solid hsl(var(--border));
     padding-top: 6px;
     font-size: 8pt;
     color: #6b7280;

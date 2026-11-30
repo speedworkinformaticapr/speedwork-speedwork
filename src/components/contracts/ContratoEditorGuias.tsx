@@ -5,6 +5,9 @@
 // Ao editar qualquer aba, TODAS as seções são regravadas no content na mesma
 // ordem (corpo + anexos), mantendo o h2 "ANEXO …" de cada anexo para o .docx
 // e a impressão seguirem quebrando página antes de cada anexo.
+// GARANTIA DE EXIBIÇÃO: se o split não produzir a seção "contrato" (falha do
+// parse), o documento INTEGRAL cai na guia "Corpo do Contrato" — o corpo
+// nunca fica vazio.
 import { useState, useEffect, useMemo } from 'react'
 import { RichTextEditor } from '@/components/ui/rich-text-editor'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -27,7 +30,32 @@ export function ContratoEditorGuias({ content, setContent, aiContext }: Contrato
   // content muda por fora (geração V6, carregamento do banco). Durante a
   // digitação o onChange de cada aba grava o content integral — o useMemo
   // redivide, mas a aba ativa e o cursor seguem no editor da própria guia.
-  const secoes = useMemo<ContractSection[]>(() => splitContractSections(content || ''), [content])
+  const secoesBrutas = useMemo<ContractSection[]>(
+    () => splitContractSections(contractConteudoParaHtml(content || '')),
+    [content],
+  )
+
+  // Fallback anti-campo-vazio: sem seção "contrato" no split (ou corpo vazio),
+  // a guia do corpo mostra o DOCUMENTO INTEIRO.
+  const secoes = useMemo<ContractSection[]>(() => {
+    const corpo = secoesBrutas.find((s) => s.key === 'contrato')
+    if (
+      corpo &&
+      corpo.html
+        .replace(/<[^>]*>/g, '')
+        .replace(/&nbsp;/gi, '')
+        .trim() !== ''
+    ) {
+      return secoesBrutas
+    }
+    const fallback: ContractSection = {
+      key: 'contrato',
+      title: 'Contrato',
+      html: contractConteudoParaHtml(content || ''),
+    }
+    return [fallback, ...secoesBrutas.filter((s) => s.key !== 'contrato')]
+  }, [secoesBrutas, content])
+
   const anexos = secoes.filter((s) => s.key !== 'contrato')
 
   // Guarda: se a aba ativa deixou de existir (anexo removido fora do editor),
@@ -59,7 +87,11 @@ export function ContratoEditorGuias({ content, setContent, aiContext }: Contrato
       </TabsList>
 
       {secoes.map((secao) => (
-        <TabsContent key={secao.key} value={secao.key} className="mt-4">
+        <TabsContent
+          key={secao.key}
+          value={secao.key === 'contrato' ? ABA_CORPO : secao.key}
+          className="mt-4"
+        >
           <RichTextEditor
             key={secao.key}
             value={secao.html}
