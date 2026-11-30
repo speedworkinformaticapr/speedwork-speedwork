@@ -16,17 +16,30 @@ export interface ContractSection {
 
 const RE = /<p data-contract-section="([^"]*)">([\s\S]*?)<\/p>/g
 
+// Início de um anexo no HTML: div data-page-break opcional + <h2>ANEXO …
+const RE_INICIO_ANEXO = /(?:<div[^>]*data-page-break[^>]*>\s*<\/div>\s*)?<h2[^>]*>\s*ANEXO\s/gi
+const RE_TITULO_ANEXO = /<h2[^>]*>\s*ANEXO\s+([IVXLC]+|\d+)\s*(?:[–\-—:]\s*([^<]*))?/i
+
 /**
  * Divide o conteúdo integral do contrato em seções: a primeira é o próprio
- * contrato e as demais são os anexos, detectados no texto V6 por títulos
- * "ANEXO <n> – ..." (texto puro) ou no HTML já salvo pelo editor (atributo
- * data-contract-section). Texto sem marcador vira HTML via contractTextoParaHtml.
- * O separador "– título" é opcional: um "ANEXO II" seco também abre seção.
+ * contrato e as demais são os anexos, detectados por títulos "ANEXO <n|romano>"
+ * — nos blocos marcados com data-contract-section, nos títulos <h2>ANEXO …</h2>
+ * do HTML do editor ou nos títulos que viram <h2> na conversão do texto V6
+ * (contractTextoParaHtml), inclusive quando estão no MEIO de um bloco de texto
+ * corrido (contratos gerados na lógica antiga, sem marcações).
+ *
+ * GARANTIA DE ORDEM E INTEGRIDADE: nos ramos HTML/texto cada seção é uma
+ * FATIA CONTÍGUA do conteúdo original (cortes nos títulos de anexo) — a ordem
+ * do documento é preservada por construção e nada é perdido, duplicado ou
+ * reordenado. O ramo de blocos marcados preserva a ordem em que as marcas
+ * aparecem; se sair corrompido (fora de ordem/duplicado/com texto perdido),
+ * as telas caem no fallback via secoesContratoValidas.
  */
 export function splitContractSections(content: string): ContractSection[] {
   if (!content) return [{ key: 'contrato', title: 'Contrato', html: '' }]
 
-  // Conteúdo já salvo pelo editor de seções: as seções são os blocos marcados.
+  // 1) Conteúdo já salvo pelo editor de seções: as seções são os blocos
+  //    marcados, na ordem em que aparecem no content.
   const marcadas = [...content.matchAll(RE)]
   if (marcadas.length > 0) {
     return marcadas.map((m) => {
@@ -39,70 +52,44 @@ export function splitContractSections(content: string): ContractSection[] {
     })
   }
 
-  // HTML do editor (contrato instanciado): divide pelos títulos <h2>ANEXO …</h2>
-  // — cada anexo vira uma seção começando no próprio h2 (a quebra de página
-  // data-page-break que o precede fica no corpo, sem efeito visual nas telas).
-  if (/<[a-z][\s\S]*>/i.test(content)) {
-    const pedacos = content.split(
-      /(?=(?:<div[^>]*data-page-break[^>]*>\s*<\/div>\s*)?<h2[^>]*>ANEXO\s)/i,
-    )
-    const secoesHtml: ContractSection[] = []
-    let n = 0
-    for (const pedaco of pedacos) {
-      const tituloMatch = pedaco.match(
-        /<h2[^>]*>\s*ANEXO\s+([IVXLC]+|\d+)(?:\s*[–-]\s*([^<]*))?<\/h2>/i,
-      )
-      if (tituloMatch && secoesHtml.length > 0) {
-        n += 1
-        const rotulo = /^ANEXO\s(\d+)/i.test(tituloMatch[0])
-          ? tituloMatch[1]
-          : String(romanToInt(tituloMatch[1].toUpperCase()))
-        const descricao = (tituloMatch[2] || '').trim()
-        secoesHtml.push({
-          key: `anexo:${n}`,
-          title: descricao ? `ANEXO ${rotulo} – ${descricao}` : `ANEXO ${rotulo}`,
-          html: pedaco,
-        })
-        continue
-      }
-      secoesHtml.push({
-        key: 'contrato',
-        title: 'Contrato',
-        html: secoesHtml.some((s) => s.key === 'contrato')
-          ? (secoesHtml[0].html += pedaco)
-          : pedaco,
-      })
-    }
-    return secoesHtml
+  // 2) HTML (do editor ou da conversão do texto V6): cortes contíguos nos
+  //    títulos de anexo — a seção 0 é tudo antes do 1º "ANEXO …".
+  const cortes: number[] = []
+  RE_INICIO_ANEXO.lastIndex = 0
+  let corte: RegExpExecArray | null
+  while ((corte = RE_INICIO_ANEXO.exec(content)) !== null) cortes.push(corte.index)
+  if (cortes.length === 0 || cortes[0] === 0) {
+    // Sem anexo detectável (ou documento que já começa em anexo): documento
+    // inteiro como corpo — nada fica oculto.
+    return [{ key: 'contrato', title: 'Contrato', html: content }]
   }
 
-  const texto = contractTextoParaHtml(content)
-  const blocos = texto.split(/(?=<h2>ANEXO\s)/i)
-  const secoes: ContractSection[] = []
-  let anexoN = 0
-  for (const bloco of blocos) {
-    const tituloMatch = bloco.match(/<h2>ANEXO\s([IVXLC]+|\d+)\s*[–-]\s*([^<]*)<\/h2>/i)
-    const tituloMatchLargo = tituloMatch || bloco.match(/<h2>ANEXO\s([IVXLC]+|\d+)\s*<\/h2>/i)
-    if (tituloMatchLargo) {
-      anexoN += 1
-      const numeroTitulo = /^ANEXO\s(\d+)/i.test(tituloMatchLargo[0])
-        ? tituloMatchLargo[1]
-        : String(romanToInt(tituloMatchLargo[1].toUpperCase()))
-      const descricao = (tituloMatchLargo[2] || '').trim()
-      secoes.push({
-        key: `anexo:${anexoN}`,
-        title: descricao ? `ANEXO ${numeroTitulo} – ${descricao}` : `ANEXO ${numeroTitulo}`,
-        html: bloco,
-      })
+  const secoes: ContractSection[] = [
+    { key: 'contrato', title: 'Contrato', html: content.slice(0, cortes[0]) },
+  ]
+  let n = 0
+  for (let i = 0; i < cortes.length; i += 1) {
+    const fim = i + 1 < cortes.length ? cortes[i + 1] : content.length
+    const pedaco = content.slice(cortes[i], fim)
+    const tituloMatch = pedaco.match(RE_TITULO_ANEXO)
+    if (!tituloMatch) {
+      // Não deve ocorrer (o corte só existe onde o regex casou), mas por
+      // segurança o pedaço segue anexado à seção ANTERIOR — nada é descartado.
+      secoes[secoes.length - 1].html += pedaco
       continue
     }
+    n += 1
+    const rotulo = /^<h2[^>]*>\s*ANEXO\s+\d+/i.test(tituloMatch[0])
+      ? tituloMatch[1]
+      : String(romanToInt(tituloMatch[1].toUpperCase()))
+    const descricao = (tituloMatch[2] || '').trim()
     secoes.push({
-      key: 'contrato',
-      title: 'Contrato',
-      html: secoes.some((s) => s.key === 'contrato') ? (secoes[0].html += bloco) : bloco,
+      key: `anexo:${n}`,
+      title: descricao ? `ANEXO ${rotulo} – ${descricao}` : `ANEXO ${rotulo}`,
+      html: pedaco,
     })
   }
-  return secoes.length > 0 ? secoes : [{ key: 'contrato', title: 'Contrato', html: texto }]
+  return secoes
 }
 
 function romanToInt(roman: string): number {
@@ -114,6 +101,38 @@ function romanToInt(roman: string): number {
     total += atual < prox ? -atual : atual
   }
   return total
+}
+
+/** Texto visível normalizado de um trecho HTML (sem tags, espaços colapsados). */
+export function textoVisivelNormalizado(html: string): string {
+  return (html || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Confere se o split de seções é CONFIÁVEL para exibição: exatamente uma
+ * seção "contrato" e ela é a primeira, sem chaves duplicadas, com corpo não
+ * vazio e com o texto integral preservado NA ORDEM (o texto concatenado das
+ * seções tem de ser igual ao do documento inteiro). Qualquer falha — split
+ * desordenado, duplicado ou com texto perdido/cortado — devolve false e as
+ * telas mostram o DOCUMENTO INTEIRO na guia "Corpo do Contrato".
+ */
+export function secoesContratoValidas(secoes: ContractSection[], htmlIntegral: string): boolean {
+  if (secoes.length === 0) return false
+  if (secoes[0].key !== 'contrato') return false
+  if (secoes.slice(1).some((s) => s.key === 'contrato')) return false
+  if (new Set(secoes.map((s) => s.key)).size !== secoes.length) return false
+  if (!textoVisivelNormalizado(secoes[0].html)) return false
+  const textoSecoes = textoVisivelNormalizado(secoes.map((s) => s.html).join(' '))
+  const textoIntegral = textoVisivelNormalizado(htmlIntegral)
+  if (!textoSecoes || !textoIntegral) return false
+  return textoSecoes === textoIntegral
 }
 
 /** Junta as seções de volta no documento integral (contrato + anexos), com a
