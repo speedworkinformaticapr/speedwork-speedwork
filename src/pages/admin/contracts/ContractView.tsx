@@ -514,7 +514,7 @@ export default function ContractView() {
                         </p>
                       )}
                       <div
-                        className="bg-muted/50 p-3 rounded prose prose-sm max-w-none contract-doc-editor"
+                        className="contract-page-preview contract-doc-editor prose prose-sm max-w-none rounded"
                         dangerouslySetInnerHTML={{
                           __html: contractConteudoParaHtml(add.content || ''),
                         }}

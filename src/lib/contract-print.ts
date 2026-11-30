@@ -11,7 +11,19 @@ import { carregarContractBranding } from './contract-branding'
 export function contractConteudoParaHtml(conteudo: string): string {
   if (!conteudo) return ''
   const temTag = /<[a-z][\s\S]*>/i.test(conteudo)
-  return temTag ? conteudo : contractTextoParaHtml(conteudo)
+  return temTag ? marcarTitulo(conteudo) : contractTextoParaHtml(conteudo)
+}
+
+/**
+ * Marca o primeiro bloco do documento (título do contrato) com .contrato-titulo
+ * — centralizado nas visualizações pelo CSS (.contract-page-preview), como o
+ * h1 do .docx e da impressão. Já marcado (ou vazio) não é tocado.
+ */
+function marcarTitulo(html: string): string {
+  if (html.includes('contrato-titulo')) return html
+  const m = html.match(/^\s*<(p|div|h[1-6])\b/i)
+  if (!m) return html
+  return html.replace(new RegExp(`^(\\s*<${m[1]}\\b)`, 'i'), `$1 class="contrato-titulo"`)
 }
 
 /**

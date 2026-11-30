@@ -32,7 +32,7 @@ export function ContractPagePreview({
 
   return (
     <div
-      className={`contract-page-preview prose prose-sm max-w-none break-words overflow-y-auto dark:prose-invert ${className}`}
+      className={`contract-page-preview contract-doc-editor prose prose-sm max-w-none break-words overflow-y-auto ${className}`}
       style={{ minHeight, maxHeight }}
     >
       {/* Cabeçalho de página: logomarca de branding (system_data/storage). */}

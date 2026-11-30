@@ -460,7 +460,7 @@ export default function AddendumsV2() {
             <div>
               <Label className="mb-2 block">Preview do documento</Label>
               <div
-                className="rounded-md border bg-muted/30 p-4 text-sm leading-relaxed max-h-[320px] overflow-auto prose prose-sm max-w-none dark:prose-invert break-words"
+                className="contract-page-preview contract-doc-editor rounded-md max-h-[320px] overflow-auto prose prose-sm max-w-none break-words"
                 dangerouslySetInnerHTML={{ __html: contractConteudoParaHtml(conteudo) }}
               />
               <Button

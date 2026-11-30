@@ -374,8 +374,11 @@ export const RichTextEditor = React.forwardRef<HTMLDivElement, RichTextEditorPro
           onBlur={handleInput}
           style={{ minHeight: minHeight || undefined, maxHeight: maxHeight || undefined }}
           className={cn(
-            'p-3 min-h-[150px] outline-none prose prose-sm max-w-none dark:prose-invert break-words overflow-y-auto',
-            pagePreview && 'contract-page-preview',
+            'p-3 min-h-[150px] outline-none prose prose-sm max-w-none break-words overflow-y-auto',
+            // Papel sempre branco, texto escuro (padrão do .docx) — o padrão de
+            // contrato vem SEM dark:prose-invert: texto claro em papel branco
+            // fica ilegível no tema escuro.
+            pagePreview ? 'contract-page-preview contract-doc-editor' : 'dark:prose-invert',
             disabled && 'opacity-50 cursor-not-allowed bg-muted',
             contentClassName,
           )}

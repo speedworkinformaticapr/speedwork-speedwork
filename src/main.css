@@ -197,12 +197,78 @@
      cabeçalho e rodapé de copyright de cada página) — espelha o .docx
      (contract-format/contract-docx) e a impressão/PDF (contract-print).
      Usado nas visualizações (tela do modelo, Editar Modelo e formulário).
-     A rolagem interna e a barra sticky do editor NÃO mudam. */
+     A rolagem interna e a barra sticky do editor NÃO mudam.
+     PAPEL SEMPRE BRANCO: cor escura fixa (#1F2937, padrão do .docx) mesmo
+     em tema escuro — com !important para vencer o prose dark:prose-invert
+     que chega pelas classes das telas. */
   .contract-page-preview {
     border: 1px solid #e2e8f0;
     background-color: #ffffff;
     padding: 2cm;
     box-sizing: border-box;
+    font-family: 'Segoe UI', Arial, sans-serif;
+    font-size: 11pt !important;
+    line-height: 1.5 !important;
+    color: #1f2937 !important;
+  }
+  .contract-page-preview
+    :is(
+      h1,
+      h2,
+      h3,
+      h4,
+      h5,
+      h6,
+      p,
+      li,
+      strong,
+      b,
+      em,
+      i,
+      span,
+      a,
+      font,
+      td,
+      th,
+      blockquote,
+      code,
+      pre,
+      dt,
+      dd,
+      figcaption
+    ) {
+    color: #1f2937;
+  }
+  .contract-page-preview p {
+    margin: 0 0 10px;
+  }
+  .contract-page-preview p,
+  .contract-page-preview li {
+    text-align: justify;
+  }
+  .contract-page-preview h1 {
+    text-align: center;
+    font-size: 14pt;
+    font-weight: bold;
+    margin-top: 18px;
+  }
+  .contract-page-preview h2 {
+    font-size: 12.5pt;
+    font-weight: bold;
+    margin-top: 20px;
+  }
+  .contract-page-preview .titulo-clausula,
+  .contract-page-preview .titulo-secao {
+    font-weight: bold;
+    margin-top: 18px;
+  }
+  /* Título do contrato centralizado nas visualizações, como o h1 do .docx e
+     da impressão (contractConteudoParaHtml marca o primeiro bloco do
+     documento). !important vence o text-align justify inline do modelo V6. */
+  .contract-page-preview .contrato-titulo {
+    text-align: center !important;
+    font-weight: bold;
+    font-size: 14pt;
   }
   .contract-page-header,
   .contract-page-footer {
