@@ -14,7 +14,6 @@ export interface ContractSection {
   html: string
 }
 
-const SECTION_ATTR = 'data-contract-section'
 const RE = /<p data-contract-section="([^"]*)">([\s\S]*?)<\/p>/g
 
 /**
