@@ -5,10 +5,14 @@
 // branco em tela); a rolagem continua interna. REGRA DE OURO: o corpo NUNCA
 // fica vazio — se o split de seções falhar, o documento inteiro aparece na
 // guia "Corpo do Contrato".
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect } from 'react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Loader2 } from 'lucide-react'
-import { splitContractSections, type ContractSection } from '@/lib/contract-annex-sections'
+import {
+  splitContractSections,
+  secoesContratoValidas,
+  type ContractSection,
+} from '@/lib/contract-annex-sections'
 import { contractConteudoParaHtml } from '@/lib/contract-print'
 import { ContractPagePreview } from './ContractPagePreview'
 
@@ -19,14 +23,6 @@ export interface ContractSectionsTabsProps {
   conteudo: string
   minHeight?: string
   maxHeight?: string
-}
-
-/** Texto visível de um trecho HTML (sem tags/nbsp) — usado para detectar corpo vazio. */
-function textoVisivel(html: string): string {
-  return (html || '')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .trim()
 }
 
 /**
@@ -46,14 +42,14 @@ export function ContractSectionsTabs({
     // não reprocessar a divisão a cada render do pai.
     const html = contractConteudoParaHtml(conteudo || '')
     const divididas = splitContractSections(html)
-    const corpo = divididas.find((s) => s.key === 'contrato')
-    // FALLBACK (nunca esconder o documento): split falhou, não encontrou o
-    // corpo ou o corpo veio vazio com conteúdo existente → o documento INTEIRO
-    // vai para a guia "Corpo do Contrato".
-    if (!corpo || (textoVisivel(corpo.html).length === 0 && textoVisivel(html).length > 0)) {
-      setSecoes([{ key: 'contrato', title: 'Contrato', html }])
-    } else {
+    // FALLBACK (nunca esconder nem picar o documento): split inválido — seções
+    // fora de ordem, duplicadas, corpo vazio ou texto perdido/cortado — faz o
+    // DOCUMENTO INTEIRO aparecer na guia "Corpo do Contrato", como um bloco
+    // único e contínuo.
+    if (secoesContratoValidas(divididas, html)) {
       setSecoes(divididas)
+    } else {
+      setSecoes([{ key: 'contrato', title: 'Contrato', html }])
     }
     setAbaAtiva(ABA_CORPO)
   }, [conteudo])

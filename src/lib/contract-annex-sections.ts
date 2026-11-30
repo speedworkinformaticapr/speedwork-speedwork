@@ -14,7 +14,7 @@ export interface ContractSection {
   html: string
 }
 
-const RE = /<p data-contract-section="([^"]*)">([\s\S]*?)<\/p>/g
+const RE = /<p data-contract-section="([^"]*)">/g
 
 // Início de um anexo no HTML: div data-page-break opcional + <h2>ANEXO …
 const RE_INICIO_ANEXO = /(?:<div[^>]*data-page-break[^>]*>\s*<\/div>\s*)?<h2[^>]*>\s*ANEXO\s/gi
@@ -38,18 +38,38 @@ const RE_TITULO_ANEXO = /<h2[^>]*>\s*ANEXO\s+([IVXLC]+|\d+)\s*(?:[–\-—:]\s*(
 export function splitContractSections(content: string): ContractSection[] {
   if (!content) return [{ key: 'contrato', title: 'Contrato', html: '' }]
 
-  // 1) Conteúdo já salvo pelo editor de seções: as seções são os blocos
-  //    marcados, na ordem em que aparecem no content.
-  const marcadas = [...content.matchAll(RE)]
+  // 1) Conteúdo já salvo pelo editor de seções: os blocos marcados são CORTES
+  //    no HTML integral — cada seção é a FATIA CONTÍGUA do conteúdo original
+  //    que vai do início do bloco até o início do próximo (o texto solto entre
+  //    blocos é anexado à seção anterior; nada é perdido, duplicado ou
+  //    reordenado). As fatias não param no primeiro </p> do wrapper — os blocos
+  //    contêm <p> aninhados e um corte ali fragmentaria o documento no meio da
+  //    frase (bug exibido no contrato CTR-1795238044243). A ordem do documento
+  //    é preservada por construção (ordem crescente de posição); qualquer
+  //    corrupção residual cai no fallback das telas via secoesContratoValidas.
+  const marcadas = [...content.matchAll(RE)].filter((m) => m.index !== undefined)
   if (marcadas.length > 0) {
-    return marcadas.map((m) => {
+    const secoes: ContractSection[] = []
+    for (let i = 0; i < marcadas.length; i += 1) {
+      const m = marcadas[i]
+      const inicio = m.index as number
+      const fim = i + 1 < marcadas.length ? (marcadas[i + 1].index as number) : content.length
+      const pedaco = content.slice(inicio, fim)
       const [key, titulo = ''] = m[1].split('|')
-      return {
-        key,
-        title: titulo || (key === 'contrato' ? 'Contrato' : `Anexo ${key.replace('anexo:', '')}`),
-        html: m[2],
+      if (secoes.length === 0 && key !== 'contrato' && inicio > 0) {
+        // Texto antes do primeiro bloco marcado (sem seção "contrato"
+        // explícita) preservado como primeira seção do corpo.
+        secoes.push({ key: 'contrato', title: 'Contrato', html: content.slice(0, inicio) })
       }
-    })
+      if (secoes.length > 0) secoes[secoes.length - 1].html += pedaco
+      else
+        secoes.push({
+          key,
+          title: titulo || (key === 'contrato' ? 'Contrato' : `Anexo ${key.replace('anexo:', '')}`),
+          html: pedaco,
+        })
+    }
+    return secoes
   }
 
   // 2) HTML (do editor ou da conversão do texto V6): cortes contíguos nos

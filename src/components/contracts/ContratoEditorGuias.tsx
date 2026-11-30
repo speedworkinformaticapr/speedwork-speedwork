@@ -11,7 +11,11 @@
 import { useState, useEffect, useMemo } from 'react'
 import { RichTextEditor } from '@/components/ui/rich-text-editor'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { splitContractSections, type ContractSection } from '@/lib/contract-annex-sections'
+import {
+  splitContractSections,
+  secoesContratoValidas,
+  type ContractSection,
+} from '@/lib/contract-annex-sections'
 import { contractConteudoParaHtml } from '@/lib/contract-print'
 
 const ABA_CORPO = 'corpo'
@@ -35,26 +39,15 @@ export function ContratoEditorGuias({ content, setContent, aiContext }: Contrato
     [content],
   )
 
-  // Fallback anti-campo-vazio: sem seção "contrato" no split (ou corpo vazio),
-  // a guia do corpo mostra o DOCUMENTO INTEIRO.
+  // FALLBACK (nunca esconder nem picar o documento): split inválido — seções
+  // fora de ordem, duplicadas, corpo vazio ou texto perdido/cortado — faz o
+  // DOCUMENTO INTEIRO aparecer na guia "Corpo do Contrato", como um bloco
+  // único e contínuo (mesma regra da visualização).
+  const htmlIntegral = useMemo(() => contractConteudoParaHtml(content || ''), [content])
   const secoes = useMemo<ContractSection[]>(() => {
-    const corpo = secoesBrutas.find((s) => s.key === 'contrato')
-    if (
-      corpo &&
-      corpo.html
-        .replace(/<[^>]*>/g, '')
-        .replace(/&nbsp;/gi, '')
-        .trim() !== ''
-    ) {
-      return secoesBrutas
-    }
-    const fallback: ContractSection = {
-      key: 'contrato',
-      title: 'Contrato',
-      html: contractConteudoParaHtml(content || ''),
-    }
-    return [fallback, ...secoesBrutas.filter((s) => s.key !== 'contrato')]
-  }, [secoesBrutas, content])
+    if (secoesContratoValidas(secoesBrutas, htmlIntegral)) return secoesBrutas
+    return [{ key: 'contrato', title: 'Contrato', html: htmlIntegral }]
+  }, [secoesBrutas, htmlIntegral])
 
   const anexos = secoes.filter((s) => s.key !== 'contrato')
 
