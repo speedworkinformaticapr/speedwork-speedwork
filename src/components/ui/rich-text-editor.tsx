@@ -367,49 +367,53 @@ export const RichTextEditor = React.forwardRef<HTMLDivElement, RichTextEditorPro
           )}
         </div>
 
-        <div
-          ref={internalRef}
-          contentEditable={!disabled}
-          onInput={handleInput}
-          onBlur={handleInput}
-          style={{ minHeight: minHeight || undefined, maxHeight: maxHeight || undefined }}
-          className={cn(
-            'p-3 min-h-[150px] outline-none prose prose-sm max-w-none break-words overflow-y-auto',
-            // Papel sempre branco, texto escuro (padrão do .docx) — o padrão de
-            // contrato vem SEM dark:prose-invert: texto claro em papel branco
-            // fica ilegível no tema escuro.
-            pagePreview ? 'contract-page-preview contract-doc-editor' : 'dark:prose-invert',
-            disabled && 'opacity-50 cursor-not-allowed bg-muted',
-            contentClassName,
-          )}
-          {...props}
-        >
-          {/* Visual de página: cabeçalho com a logomarca de branding e rodapé
-              com a linha de copyright (iguais ao .docx e à impressão/PDF).
-              Fora do fluxo (pointer-events none) para não atrapalhar o
-              contentEditable — o texto editável fica entre eles. */}
+        {/* Visual de página (margens, tipografia de contrato): vai no contêiner
+            EXTERNO, nunca no próprio nó contentEditable — um elemento
+            contentEditable não pode ter children gerenciados pelo React
+            (aviso do console e risco de duplicação ao digitar). O cabeçalho
+            com a logomarca de branding e o rodapé de copyright (iguais ao
+            .docx e à impressão/PDF) ficam como irmãos, fora do fluxo
+            (pointer-events none); o texto editável fica entre eles. */}
+        <div className={cn(pagePreview && 'contract-page-preview contract-doc-editor')}>
           {pagePreview && (
-            <>
-              <div
-                className="contract-page-header mb-6 pointer-events-none select-none"
-                contentEditable={false}
-              >
-                {pageBranding?.logoUrl && (
-                  <img
-                    src={pageBranding.logoUrl}
-                    alt={`Logomarca ${pageBranding.plataforma}`}
-                    width={160}
-                    height={48}
-                  />
-                )}
-              </div>
-              <div
-                className="contract-page-footer pointer-events-none select-none"
-                contentEditable={false}
-              >
-                {pageBranding?.copyright}
-              </div>
-            </>
+            <div
+              className="contract-page-header mb-6 pointer-events-none select-none"
+              aria-hidden="true"
+            >
+              {pageBranding?.logoUrl && (
+                <img
+                  src={pageBranding.logoUrl}
+                  alt={`Logomarca ${pageBranding.plataforma}`}
+                  width={160}
+                  height={48}
+                />
+              )}
+            </div>
+          )}
+          <div
+            ref={internalRef}
+            contentEditable={!disabled}
+            onInput={handleInput}
+            onBlur={handleInput}
+            style={{ minHeight: minHeight || undefined, maxHeight: maxHeight || undefined }}
+            className={cn(
+              'p-3 min-h-[150px] outline-none prose prose-sm max-w-none break-words overflow-y-auto',
+              // Papel sempre branco, texto escuro (padrão do .docx) — o padrão
+              // de contrato vem SEM dark:prose-invert: texto claro em papel
+              // branco fica ilegível no tema escuro.
+              !pagePreview && 'dark:prose-invert',
+              disabled && 'opacity-50 cursor-not-allowed bg-muted',
+              contentClassName,
+            )}
+            {...props}
+          />
+          {pagePreview && (
+            <div
+              className="contract-page-footer pointer-events-none select-none"
+              aria-hidden="true"
+            >
+              {pageBranding?.copyright}
+            </div>
           )}
         </div>
       </div>
