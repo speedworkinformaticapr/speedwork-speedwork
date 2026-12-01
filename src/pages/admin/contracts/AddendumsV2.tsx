@@ -95,6 +95,7 @@ const TIPOS: Record<string, string> = {
   renovacao: 'Renovação',
   reajuste: 'Reajuste',
   plano: 'Mudança de Plano',
+  outros: 'Outros',
 }
 
 function hojeIso() {
@@ -206,6 +207,8 @@ export default function AddendumsV2() {
       adicao = `As partes renovam, por ${novaVigenciaMeses} meses, o Contrato nº ${contrato.numero_contrato}, com vigência de ${DATA_BR(dataVigenciaInicial)} a ${DATA_BR(fimNovo)}, mantidas as demais cláusulas.`
     } else if (tipo === 'reajuste') {
       adicao = `Ficam reajustados em ${contrato.reajuste_index || planoDoc?.reajuste_index || 'IPCA'} os valores do Contrato nº ${contrato.numero_contrato} a partir de ${DATA_BR(dataVigenciaInicial)}, que passa a ser ${BRL(contrato.valor_ciclo)}.`
+    } else if (tipo === 'outros') {
+      adicao = `As partes alteram o Contrato nº ${contrato.numero_contrato} nas condições estabelecidas neste termo, permanecendo as demais cláusulas inalteradas.`
     } else {
       adicao = `A partir de ${DATA_BR(dataVigenciaInicial)}, o Contrato nº ${contrato.numero_contrato} passa a vigorar no ${planoNovo?.name || '[PLANO]'}, com limites de ${formatLimites(planoNovo)} e valor mensal de ${BRL(planMonthlyValue(planoNovo))}, permanecendo as demais cláusulas inalteradas.`
     }
@@ -504,7 +507,7 @@ export default function AddendumsV2() {
                 onChange={(e) => setDataVigenciaFinal(e.target.value)}
               />
             </div>
-            {tipo !== 'reajuste' && (
+            {tipo === 'renovacao' && (
               <div className="space-y-2">
                 <Label>Nova vigência (meses)</Label>
                 <Select value={novaVigenciaMeses} onValueChange={setNovaVigenciaMeses}>

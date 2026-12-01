@@ -11,7 +11,8 @@ import { CONTRATADA } from './contract-speedwork'
 export function tituloTermoAditivo(tipo: string): string {
   if (tipo === 'renovacao') return 'TERMO ADITIVO DE RENOVAÇÃO'
   if (tipo === 'reajuste') return 'TERMO ADITIVO DE REAJUSTE'
-  return 'TERMO ADITIVO DE MUDANÇA DE PLANO'
+  if (tipo === 'plano') return 'TERMO ADITIVO DE MUDANÇA DE PLANO'
+  return 'TERMO ADITIVO'
 }
 
 /**
