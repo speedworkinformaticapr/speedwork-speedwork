@@ -44,6 +44,7 @@ import {
   BRL,
   DATA_BR,
   buildContractDocxBlob,
+  fillPlaceholders,
   formatLimites,
   type ContractDocData,
 } from '@/lib/contract-docx'
@@ -79,6 +80,8 @@ interface AditivoRow {
   start_date?: string | null
   end_date?: string | null
   created_at?: string | null
+  /** Número sequencial do Termo Aditivo POR CONTRATO (1, 2, 3…). */
+  additive_number?: number | null
   contratos?: { numero_contrato?: string | null } | null
 }
 
@@ -169,6 +172,20 @@ export default function AddendumsV2() {
   const planoNovo = planos.find((p) => p.id === novoPlanoId) || null
   const planoDoc = tipo === 'plano' ? planoNovo || planoAtual : planoAtual
 
+  // Número do Termo Aditivo: sequencial POR CONTRATO (1, 2, 3…) = max(número)
+  // entre os aditivos do mesmo contrato + 1; em edição, mantém o número atual.
+  // Fora do diálogo (sem contrato selecionado) exibe o próximo do contrato em
+  // edição ou do filtro ativo, para a variável {{numero_aditivo}}.
+  const proximoNumeroAditivo = useMemo(() => {
+    const escopoId = contratoId || (filtroContrato !== 'all' ? filtroContrato : '')
+    if (!escopoId) return null
+    const max = aditivos
+      .filter((a) => a.contract_id === escopoId && a.id !== aditivoEditando?.id)
+      .reduce((acc, a) => Math.max(acc, a.additive_number || 0), 0)
+    return max + 1
+  }, [aditivos, contratoId, filtroContrato, aditivoEditando])
+  const numeroAditivoAtual = aditivoEditando?.additive_number ?? proximoNumeroAditivo
+
   // Vigência automática: ao criar (sem aditivo em edição) e sempre que o
   // contrato/tipo mudam, inicial = hoje (criação do termo) e final =
   // data de vigência (fim) do contrato vinculado — permanece editável.
@@ -180,25 +197,42 @@ export default function AddendumsV2() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contratoId, tipo, aditivoEditando])
 
-  const conteudo = useMemo(() => {
-    if (!contrato) return ''
-    const data: ContractDocData = {
-      numero_contrato: contrato.numero_contrato,
+  // Dados do contrato/cliente disponíveis como variáveis do termo (mesmo mapa
+  // do motor V6) — usados na geração e na substituição ao salvar/baixar.
+  const dadosDoc = useMemo<ContractDocData>(
+    () => ({
+      numero_contrato: contrato?.numero_contrato || null,
+      numero_aditivo: numeroAditivoAtual,
       cliente_nome: cliente?.name || null,
       cliente_cnpj: cliente?.cpf_cnpj || null,
       cliente_endereco: cliente?.address || null,
-      cliente_representante: contrato.cliente_representante_nome || null,
-      cliente_representante_cpf: contrato.cliente_representante_cpf || null,
-      cliente_email_notificacao: contrato.cliente_email_notificacao || null,
+      cliente_representante: contrato?.cliente_representante_nome || null,
+      cliente_representante_cpf: contrato?.cliente_representante_cpf || null,
+      cliente_email_notificacao: contrato?.cliente_email_notificacao || null,
       valor_mensal:
         tipo === 'plano'
-          ? (planMonthlyValue(planoNovo) ?? contrato.valor_ciclo)
-          : contrato.valor_ciclo,
+          ? (planMonthlyValue(planoNovo) ?? contrato?.valor_ciclo)
+          : contrato?.valor_ciclo,
       data_inicio: dataVigenciaInicial,
-      data_fim: dataVigenciaFinal || contrato.data_fim,
-      reajuste_date: contrato.reajuste_date,
+      data_fim: dataVigenciaFinal || contrato?.data_fim,
+      reajuste_date: contrato?.reajuste_date,
       plano: planoDoc,
-    }
+    }),
+    [
+      contrato,
+      tipo,
+      cliente,
+      planoNovo,
+      planoDoc,
+      dataVigenciaInicial,
+      dataVigenciaFinal,
+      numeroAditivoAtual,
+    ],
+  )
+
+  const conteudo = useMemo(() => {
+    if (!contrato) return ''
+    const data: ContractDocData = dadosDoc
     // Termo aditivo standalone: só o TERMO — nada do contrato principal entra
     // na tela nem no documento gravado.
     let adicao = ''
@@ -214,25 +248,19 @@ export default function AddendumsV2() {
     }
     return gerarTermoAditivoHtml(data, tipo, adicao)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    contrato,
-    tipo,
-    cliente,
-    planoAtual,
-    planoNovo,
-    planoDoc,
-    dataVigenciaInicial,
-    dataVigenciaFinal,
-    novaVigenciaMeses,
-  ])
+  }, [dadosDoc, contrato, tipo, novaVigenciaMeses])
 
   const handleSalvar = async () => {
     if (!contratoId) return toast({ title: 'Selecione o contrato', variant: 'destructive' })
     setSalvando(true)
     try {
       // Documento gravado: conteúdo INTEGRAL do TERMO — o editado pelo usuário
-      // quando houver, senão o gerado pelo motor V6.
-      const contentFinal = conteudoEditado || conteudo
+      // quando houver, senão o gerado pelo motor V6 — com as variáveis
+      // substituídas pelos valores reais (inclusive {{numero_aditivo}}).
+      const contentFinal = fillPlaceholders(conteudoEditado || conteudo, {
+        ...dadosDoc,
+        numero_aditivo: numeroAditivoAtual,
+      })
       const payload = {
         contract_id: contratoId,
         title: `${TIPOS[tipo]} — ${contrato?.numero_contrato || 'contrato'}`,
@@ -369,6 +397,7 @@ export default function AddendumsV2() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-12 text-center">Nº</TableHead>
                   <TableHead>Contrato</TableHead>
                   <TableHead>Tipo</TableHead>
                   <TableHead>Título</TableHead>
@@ -380,13 +409,16 @@ export default function AddendumsV2() {
               <TableBody>
                 {listaFiltrada.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+                    <TableCell colSpan={7} className="text-center text-muted-foreground py-8">
                       Nenhum aditivo encontrado.
                     </TableCell>
                   </TableRow>
                 ) : (
                   listaFiltrada.map((a) => (
                     <TableRow key={a.id}>
+                      <TableCell className="text-center font-semibold">
+                        {a.additive_number ?? '—'}
+                      </TableCell>
                       <TableCell className="font-medium">
                         {a.contratos?.numero_contrato || '—'}
                       </TableCell>
@@ -561,9 +593,9 @@ export default function AddendumsV2() {
                   size="sm"
                   onClick={() =>
                     downloadAditivo(
-                      'Aditivo',
+                      numeroAditivoAtual ? `Termo Aditivo Nº ${numeroAditivoAtual}` : 'Aditivo',
                       conteudoEditado || conteudo,
-                      `aditivo-${(contrato.numero_contrato || 'contrato').toLowerCase()}.docx`,
+                      `aditivo-${numeroAditivoAtual || ''}-${(contrato.numero_contrato || 'contrato').toLowerCase()}.docx`,
                     )
                   }
                 >

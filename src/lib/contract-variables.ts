@@ -13,6 +13,13 @@ export interface ContractVariable {
 }
 
 export const CONTRACT_VARIABLES: ContractVariable[] = [
+  // Aditivo (tela de Aditivos — número sequencial por contrato)
+  {
+    chave: 'numero_aditivo',
+    grupo: 'Aditivo',
+    descricao: 'Número sequencial do Termo Aditivo (por contrato)',
+    exemplo: '1',
+  },
   // Contrato
   {
     chave: 'numero_contrato',

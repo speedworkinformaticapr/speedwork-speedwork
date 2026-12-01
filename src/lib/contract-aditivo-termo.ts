@@ -7,12 +7,19 @@
 import { DATA_BR, type ContractDocData } from './contract-docx'
 import { CONTRATADA } from './contract-speedwork'
 
-/** Título do termo aditivo conforme o tipo. */
-export function tituloTermoAditivo(tipo: string): string {
-  if (tipo === 'renovacao') return 'TERMO ADITIVO DE RENOVAÇÃO'
-  if (tipo === 'reajuste') return 'TERMO ADITIVO DE REAJUSTE'
-  if (tipo === 'plano') return 'TERMO ADITIVO DE MUDANÇA DE PLANO'
-  return 'TERMO ADITIVO'
+/** Título do termo aditivo conforme o tipo, com o número sequencial por
+ * contrato quando informado (ex.: "TERMO ADITIVO Nº 1"). */
+export function tituloTermoAditivo(tipo: string, numero?: number | string | null): string {
+  const base =
+    tipo === 'renovacao'
+      ? 'TERMO ADITIVO DE RENOVAÇÃO'
+      : tipo === 'reajuste'
+        ? 'TERMO ADITIVO DE REAJUSTE'
+        : tipo === 'plano'
+          ? 'TERMO ADITIVO DE MUDANÇA DE PLANO'
+          : 'TERMO ADITIVO'
+  const n = numero != null && String(numero).trim() !== '' ? String(numero) : ''
+  return n ? `${base} Nº ${n}` : base
 }
 
 /**
@@ -24,7 +31,7 @@ export function tituloTermoAditivo(tipo: string): string {
 export function gerarTermoAditivoHtml(data: ContractDocData, tipo: string, adicao: string): string {
   const contratante = data.cliente_razao || data.cliente_nome || '[CONTRATANTE]'
   return `
-<h2>${tituloTermoAditivo(tipo)}</h2>
+<h2>${tituloTermoAditivo(tipo, data.numero_aditivo)}</h2>
 <p><strong>Contrato nº:</strong> ${data.numero_contrato || '—'}</p>
 <p><strong>Contratante:</strong> ${contratante}${data.cliente_cnpj ? ` — CNPJ nº ${data.cliente_cnpj}` : ''}</p>
 <p><strong>Contratada:</strong> ${CONTRATADA.razao} — CNPJ nº ${CONTRATADA.cnpj}</p>

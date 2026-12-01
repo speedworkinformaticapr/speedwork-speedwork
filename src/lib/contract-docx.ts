@@ -59,6 +59,8 @@ export interface PlanLimits {
 
 export interface ContractDocData {
   numero_contrato?: string | null
+  /** Número sequencial do Termo Aditivo (por contrato) — tela de Aditivos. */
+  numero_aditivo?: number | string | null
   cliente_nome?: string | null
   cliente_razao?: string | null
   cliente_cnpj?: string | null
@@ -197,6 +199,8 @@ export function fillPlaceholders(texto: string, data: ContractDocData, negrito =
   const wrap = (valor: string) => (negrito && valor ? `**${valor}**` : valor)
 
   const mapa: Record<string, string> = {
+    // Aditivo — número sequencial por contrato (tela de Aditivos)
+    numero_aditivo: d(String(data.numero_aditivo ?? ''), '[nº do aditivo]'),
     // CONTRATADA (fixa)
     contratada_razao: CONTRATADA.razao,
     contratada_endereco: CONTRATADA.endereco,
