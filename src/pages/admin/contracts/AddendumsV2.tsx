@@ -1,6 +1,9 @@
-// Tela de Aditivos do módulo de contratos: lista por contrato e criação de
-// aditivo (renovação, reajuste, mudança de plano) gerado pelo mesmo motor V6
-// do Wizard v2 (src/lib/contract-docx.ts + download validado).
+// Tela de Aditivos do módulo de contratos: lista por contrato, criação e
+// edição de aditivo (renovação, reajuste, mudança de plano) gerado pelo mesmo
+// motor V6 do Wizard v2 (src/lib/contract-docx.ts + download validado).
+// O documento do aditivo é editado em GUIAS (mesmo padrão do formulário de
+// contrato): 1ª guia o termo, depois uma guia por anexo, com Adicionar/Remover
+// anexo — o gravado é o conteúdo INTEGRAL (termo + anexos juntos).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Download, FileText, Plus } from 'lucide-react'
 import { supabase } from '@/lib/supabase/client'
@@ -33,6 +36,9 @@ import {
 } from '@/components/ui/table'
 import { toast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
+import { Loader2, Pencil } from 'lucide-react'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { AditivoEditorGuias } from '@/components/contracts/AditivoEditorGuias'
 import {
   BRL,
   DATA_BR,
@@ -114,6 +120,14 @@ export default function AddendumsV2() {
   const [salvando, setSalvando] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [filtroContrato, setFiltroContrato] = useState('all')
+
+  // Conteúdo INTEGRAL editável do documento (termo + anexos em um content só):
+  // null = usar o termo gerado pelo motor V6 (sem edição manual ainda); string =
+  // edição do usuário (ou aditivo existente carregado do banco), que vale até
+  // que os campos de geração mudem.
+  const [aditivoEditando, setAditivoEditando] = useState<AditivoRow | null>(null)
+  const [conteudoEditado, setConteudoEditado] = useState<string | null>(null)
+  const [confirmDescartar, setConfirmDescartar] = useState(false)
 
   // formulário
   const [contratoId, setContratoId] = useState('')
@@ -201,19 +215,30 @@ export default function AddendumsV2() {
         tipo === 'renovacao' || tipo === 'plano'
           ? addMeses(dataVigencia, parseInt(novaVigenciaMeses, 10) || 12)
           : null
-      const { error } = await supabase.from('contract_additives').insert({
+      // Documento gravado: conteúdo INTEGRAL (termo + anexos juntos) — o
+      // editado pelo usuário quando houver, senão o gerado pelo motor V6.
+      const contentFinal = conteudoEditado || conteudo
+      const payload = {
         contract_id: contratoId,
         title: `${TIPOS[tipo]} — ${contrato?.numero_contrato || 'contrato'}`,
-        description: conteudo.slice(0, 180),
+        description: contentFinal.replace(/<[^>]*>/g, ' ').slice(0, 180),
         additive_type: tipo,
-        status: 'Rascunho',
-        content: conteudo,
+        content: contentFinal,
         start_date: dataVigencia,
         end_date: fimNovo,
-      })
+      }
+      // Editar um aditivo existente ATUALIZA a linha (o conteúdo integral
+      // editado em guias sobrescreve o gravado); sem edição, insere novo.
+      const { error } = aditivoEditando
+        ? await supabase
+            .from('contract_additives')
+            .update({ ...payload, status: aditivoEditando.status || 'Rascunho' })
+            .eq('id', aditivoEditando.id)
+        : await supabase.from('contract_additives').insert({ ...payload, status: 'Rascunho' })
 
-      // Efeitos no contrato
-      if (tipo === 'renovacao' && fimNovo) {
+      // Efeitos no contrato: só na CRIAÇÃO — ao editar um aditivo existente as
+      // datas/plano do contrato já foram aplicados quando ele foi gerado.
+      if (!aditivoEditando && tipo === 'renovacao' && fimNovo) {
         await supabase
           .from('contratos')
           .update({ renewal_date: fimNovo, data_fim: fimNovo })
@@ -238,6 +263,8 @@ export default function AddendumsV2() {
       setDialogOpen(false)
       setContratoId('')
       setTipo('renovacao')
+      setConteudoEditado(null)
+      setAditivoEditando(null)
       await carregar()
     } catch (e) {
       console.error('Erro ao salvar aditivo:', e)
@@ -245,6 +272,16 @@ export default function AddendumsV2() {
     } finally {
       setSalvando(false)
     }
+  }
+
+  /** Abre o diálogo para editar um aditivo existente: conteúdo integral do
+   * banco (termo + anexos) voltando completo para as guias. */
+  const abrirEdicao = (a: AditivoRow) => {
+    setAditivoEditando(a)
+    setConteudoEditado(contractConteudoParaHtml(a.content || ''))
+    setContratoId(a.contract_id || '')
+    if (a.additive_type && TIPOS[a.additive_type]) setTipo(a.additive_type)
+    setDialogOpen(true)
   }
 
   const downloadAditivo = async (titulo: string, content: string, nomeArquivo: string) => {
@@ -348,19 +385,29 @@ export default function AddendumsV2() {
                       </TableCell>
                       <TableCell className="text-right">
                         {a.content && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              downloadAditivo(
-                                a.title || 'Aditivo',
-                                a.content as string,
-                                `aditivo-${(a.contratos?.numero_contrato || 'contrato').toLowerCase()}.docx`,
-                              )
-                            }
-                          >
-                            <Download className="w-4 h-4 mr-1" /> .docx
-                          </Button>
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() =>
+                                downloadAditivo(
+                                  a.title || 'Aditivo',
+                                  a.content as string,
+                                  `aditivo-${(a.contratos?.numero_contrato || 'contrato').toLowerCase()}.docx`,
+                                )
+                              }
+                            >
+                              <Download className="w-4 h-4 mr-1" /> .docx
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Editar aditivo ${a.title || ''}`}
+                              onClick={() => abrirEdicao(a)}
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </Button>
+                          </>
                         )}
                       </TableCell>
                     </TableRow>
@@ -372,11 +419,22 @@ export default function AddendumsV2() {
         </CardContent>
       </Card>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-auto">
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          if (!open && conteudoEditado) {
+            setConfirmDescartar(true)
+            return
+          }
+          if (!open) setAditivoEditando(null)
+          setDialogOpen(open)
+        }}
+      >
+        <DialogContent className="max-w-5xl max-h-[92vh] overflow-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <FileText className="w-5 h-5 text-primary" /> Novo Aditivo
+              <FileText className="w-5 h-5 text-primary" />
+              {aditivoEditando ? 'Editar Aditivo' : 'Novo Aditivo'}
             </DialogTitle>
           </DialogHeader>
           <div className="grid gap-4 md:grid-cols-2">
@@ -456,32 +514,47 @@ export default function AddendumsV2() {
             )}
           </div>
 
+          {/* Documento em GUIAS (termo + um anexo por vez), mesmo padrão do
+              formulário de contrato: barra de formatação, sem papel branco e
+              o gravado é o conteúdo INTEGRAL (termo + anexos). */}
           {contrato && (
-            <div>
-              <Label className="mb-2 block">Preview do documento</Label>
-              <div
-                className="contract-page-preview contract-doc-editor rounded-md max-h-[320px] overflow-auto prose prose-sm max-w-none break-words"
-                dangerouslySetInnerHTML={{ __html: contractConteudoParaHtml(conteudo) }}
+            <div className="grid gap-1">
+              <Label>Documento do aditivo</Label>
+              <AditivoEditorGuias
+                content={conteudoEditado ?? conteudo}
+                onChange={setConteudoEditado}
+                labelTermo={aditivoEditando ? 'Termo do Aditivo' : 'Termo'}
+                aiContext={`Aditivo ${TIPOS[tipo]} do contrato ${contrato.numero_contrato || ''} da ${cliente?.name || 'cliente'}`}
               />
-              <Button
-                variant="outline"
-                size="sm"
-                className="mt-2"
-                onClick={() =>
-                  downloadAditivo(
-                    'Aditivo',
-                    conteudo,
-                    `aditivo-${(contrato.numero_contrato || 'contrato').toLowerCase()}.docx`,
-                  )
-                }
-              >
-                <Download className="w-4 h-4 mr-1" /> Baixar .docx
-              </Button>
+              <div className="mt-2 flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    downloadAditivo(
+                      'Aditivo',
+                      conteudoEditado || conteudo,
+                      `aditivo-${(contrato.numero_contrato || 'contrato').toLowerCase()}.docx`,
+                    )
+                  }
+                >
+                  <Download className="w-4 h-4 mr-1" /> Baixar .docx
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  Anexos seguem para o .docx como página própria.
+                </span>
+              </div>
             </div>
           )}
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                if (conteudoEditado) setConfirmDescartar(true)
+                else setDialogOpen(false)
+              }}
+            >
               Cancelar
             </Button>
             <Button disabled={salvando || !contratoId} onClick={handleSalvar}>
@@ -490,6 +563,23 @@ export default function AddendumsV2() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Cancelar com edição pendente pede confirmação (perderia anexos e
+          formatação digitados). */}
+      <ConfirmDialog
+        open={confirmDescartar}
+        onOpenChange={setConfirmDescartar}
+        title="Descartar alterações?"
+        description="Há alterações não salvas no documento do aditivo (texto editado ou anexos). Ao cancelar, elas serão perdidas."
+        confirmLabel="Descartar"
+        destructive
+        onConfirm={() => {
+          setConfirmDescartar(false)
+          setConteudoEditado(null)
+          setAditivoEditando(null)
+          setDialogOpen(false)
+        }}
+      />
     </div>
   )
 }
