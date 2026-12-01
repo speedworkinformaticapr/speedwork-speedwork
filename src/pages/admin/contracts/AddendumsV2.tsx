@@ -1,9 +1,10 @@
 // Tela de Aditivos do módulo de contratos: lista por contrato, criação e
 // edição de aditivo (renovação, reajuste, mudança de plano) gerado pelo mesmo
 // motor V6 do Wizard v2 (src/lib/contract-docx.ts + download validado).
-// O documento do aditivo é editado em GUIAS (mesmo padrão do formulário de
-// contrato): 1ª guia o termo, depois uma guia por anexo, com Adicionar/Remover
-// anexo — o gravado é o conteúdo INTEGRAL (termo + anexos juntos).
+// A tela NÃO mostra o contrato principal: só o TERMO do aditivo, em um único
+// editor rico (TermoAditivoEditor — mesma barra de formatação do modelo, sem
+// guias de anexos). O gravado é o conteúdo INTEGRAL do termo; edição de
+// aditivo existente faz UPDATE (nunca duplica linha).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Download, FileText, Plus } from 'lucide-react'
 import { supabase } from '@/lib/supabase/client'
@@ -36,20 +37,18 @@ import {
 } from '@/components/ui/table'
 import { toast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
-import { Loader2, Pencil } from 'lucide-react'
+import { Pencil } from 'lucide-react'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { AditivoEditorGuias } from '@/components/contracts/AditivoEditorGuias'
+import { TermoAditivoEditor } from '@/components/contracts/TermoAditivoEditor'
 import {
   BRL,
   DATA_BR,
   buildContractDocxBlob,
-  fillPlaceholders,
   formatLimites,
   type ContractDocData,
 } from '@/lib/contract-docx'
-import { CONTRATO_V6_CORPO } from '@/lib/contract-v6-corpo'
-import { downloadContractDocx } from '@/lib/contract-docx-download'
-import { contractConteudoParaHtml } from '@/lib/contract-print'
+import { gerarTermoAditivoHtml } from '@/lib/contract-aditivo-termo'
+
 import { fetchPlanCatalog, planMonthlyValue, type PlanCatalogRow } from '@/services/plan-catalog'
 
 interface ContratoRow {
@@ -121,10 +120,9 @@ export default function AddendumsV2() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [filtroContrato, setFiltroContrato] = useState('all')
 
-  // Conteúdo INTEGRAL editável do documento (termo + anexos em um content só):
-  // null = usar o termo gerado pelo motor V6 (sem edição manual ainda); string =
-  // edição do usuário (ou aditivo existente carregado do banco), que vale até
-  // que os campos de geração mudem.
+  // Conteúdo INTEGRAL editável do TERMO do aditivo: null = usar o termo gerado
+  // (sem edição manual ainda); string = edição do usuário (ou aditivo existente
+  // carregado do banco), que vale até que os campos de geração mudem.
   const [aditivoEditando, setAditivoEditando] = useState<AditivoRow | null>(null)
   const [conteudoEditado, setConteudoEditado] = useState<string | null>(null)
   const [confirmDescartar, setConfirmDescartar] = useState(false)
@@ -134,7 +132,10 @@ export default function AddendumsV2() {
   const [tipo, setTipo] = useState('renovacao')
   const [novoPlanoId, setNovoPlanoId] = useState('')
   const [novaVigenciaMeses, setNovaVigenciaMeses] = useState('12')
-  const [dataVigencia, setDataVigencia] = useState(hojeIso())
+  // Vigência do aditivo: inicial = data de criação do termo (hoje),
+  // final = data de vigência (fim) do contrato vinculado — editável.
+  const [dataVigenciaInicial, setDataVigenciaInicial] = useState(hojeIso())
+  const [dataVigenciaFinal, setDataVigenciaFinal] = useState('')
 
   const carregar = useCallback(async () => {
     setLoading(true)
@@ -167,14 +168,19 @@ export default function AddendumsV2() {
   const planoNovo = planos.find((p) => p.id === novoPlanoId) || null
   const planoDoc = tipo === 'plano' ? planoNovo || planoAtual : planoAtual
 
+  // Vigência automática: ao criar (sem aditivo em edição) e sempre que o
+  // contrato/tipo mudam, inicial = hoje (criação do termo) e final =
+  // data de vigência (fim) do contrato vinculado — permanece editável.
+  useEffect(() => {
+    if (aditivoEditando) return
+    setDataVigenciaInicial(hojeIso())
+    if (contrato?.data_fim) setDataVigenciaFinal(contrato.data_fim)
+    else setDataVigenciaFinal('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contratoId, tipo, aditivoEditando])
+
   const conteudo = useMemo(() => {
     if (!contrato) return ''
-    const fimNovo =
-      tipo === 'renovacao' && dataVigencia
-        ? addMeses(dataVigencia, parseInt(novaVigenciaMeses, 10) || 12)
-        : tipo === 'plano' && dataVigencia
-          ? addMeses(dataVigencia, parseInt(novaVigenciaMeses, 10) || 12)
-          : contrato.data_fim
     const data: ContractDocData = {
       numero_contrato: contrato.numero_contrato,
       cliente_nome: cliente?.name || null,
@@ -187,36 +193,42 @@ export default function AddendumsV2() {
         tipo === 'plano'
           ? (planMonthlyValue(planoNovo) ?? contrato.valor_ciclo)
           : contrato.valor_ciclo,
-      data_inicio: dataVigencia,
-      data_fim: fimNovo,
+      data_inicio: dataVigenciaInicial,
+      data_fim: dataVigenciaFinal || contrato.data_fim,
       reajuste_date: contrato.reajuste_date,
       plano: planoDoc,
     }
-    // Aditivo usa o preâmbulo + cláusulas do V6 preenchidos (sem anexos, que
-    // permanecem os do contrato vigente), e o termo aditivo ao final.
-    const corpo = fillPlaceholders(CONTRATO_V6_CORPO, data)
+    // Termo aditivo standalone: só o TERMO — nada do contrato principal entra
+    // na tela nem no documento gravado.
     let adicao = ''
     if (tipo === 'renovacao') {
-      adicao = `\n\nTERMO ADITIVO DE RENOVAÇÃO. As partes renovam, por ${novaVigenciaMeses} meses, o Contrato nº ${contrato.numero_contrato}, com vigência de ${DATA_BR(dataVigencia)} a ${DATA_BR(fimNovo)}, mantidas as demais cláusulas.`
+      const fimNovo = addMeses(dataVigenciaInicial, parseInt(novaVigenciaMeses, 10) || 12)
+      adicao = `As partes renovam, por ${novaVigenciaMeses} meses, o Contrato nº ${contrato.numero_contrato}, com vigência de ${DATA_BR(dataVigenciaInicial)} a ${DATA_BR(fimNovo)}, mantidas as demais cláusulas.`
     } else if (tipo === 'reajuste') {
-      adicao = `\n\nTERMO ADITIVO DE REAJUSTE. Ficam reajustados em ${contrato.reajuste_index || planoDoc?.reajuste_index || 'IPCA'} os valores do Contrato nº ${contrato.numero_contrato} a partir de ${DATA_BR(dataVigencia)}, que passa a ser ${BRL(contrato.valor_ciclo)}.`
+      adicao = `Ficam reajustados em ${contrato.reajuste_index || planoDoc?.reajuste_index || 'IPCA'} os valores do Contrato nº ${contrato.numero_contrato} a partir de ${DATA_BR(dataVigenciaInicial)}, que passa a ser ${BRL(contrato.valor_ciclo)}.`
     } else {
-      adicao = `\n\nTERMO ADITIVO DE MUDANÇA DE PLANO. A partir de ${DATA_BR(dataVigencia)}, o Contrato nº ${contrato.numero_contrato} passa a vigorar no ${planoNovo?.name || '[PLANO]'}, com limites de ${formatLimites(planoNovo)} e valor mensal de ${BRL(planMonthlyValue(planoNovo))}, permanecendo as demais cláusulas inalteradas.`
+      adicao = `A partir de ${DATA_BR(dataVigenciaInicial)}, o Contrato nº ${contrato.numero_contrato} passa a vigorar no ${planoNovo?.name || '[PLANO]'}, com limites de ${formatLimites(planoNovo)} e valor mensal de ${BRL(planMonthlyValue(planoNovo))}, permanecendo as demais cláusulas inalteradas.`
     }
-    return corpo + adicao
+    return gerarTermoAditivoHtml(data, tipo, adicao)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contrato, tipo, cliente, planoAtual, planoNovo, planoDoc, dataVigencia, novaVigenciaMeses])
+  }, [
+    contrato,
+    tipo,
+    cliente,
+    planoAtual,
+    planoNovo,
+    planoDoc,
+    dataVigenciaInicial,
+    dataVigenciaFinal,
+    novaVigenciaMeses,
+  ])
 
   const handleSalvar = async () => {
     if (!contratoId) return toast({ title: 'Selecione o contrato', variant: 'destructive' })
     setSalvando(true)
     try {
-      const fimNovo =
-        tipo === 'renovacao' || tipo === 'plano'
-          ? addMeses(dataVigencia, parseInt(novaVigenciaMeses, 10) || 12)
-          : null
-      // Documento gravado: conteúdo INTEGRAL (termo + anexos juntos) — o
-      // editado pelo usuário quando houver, senão o gerado pelo motor V6.
+      // Documento gravado: conteúdo INTEGRAL do TERMO — o editado pelo usuário
+      // quando houver, senão o gerado pelo motor V6.
       const contentFinal = conteudoEditado || conteudo
       const payload = {
         contract_id: contratoId,
@@ -224,11 +236,11 @@ export default function AddendumsV2() {
         description: contentFinal.replace(/<[^>]*>/g, ' ').slice(0, 180),
         additive_type: tipo,
         content: contentFinal,
-        start_date: dataVigencia,
-        end_date: fimNovo,
+        start_date: dataVigenciaInicial,
+        end_date: dataVigenciaFinal || null,
       }
-      // Editar um aditivo existente ATUALIZA a linha (o conteúdo integral
-      // editado em guias sobrescreve o gravado); sem edição, insere novo.
+      // Editar um aditivo existente ATUALIZA a linha (o conteúdo integral do
+      // termo editado sobrescreve o gravado); sem edição, insere novo.
       const { error } = aditivoEditando
         ? await supabase
             .from('contract_additives')
@@ -238,17 +250,17 @@ export default function AddendumsV2() {
 
       // Efeitos no contrato: só na CRIAÇÃO — ao editar um aditivo existente as
       // datas/plano do contrato já foram aplicados quando ele foi gerado.
-      if (!aditivoEditando && tipo === 'renovacao' && fimNovo) {
+      if (!aditivoEditando && tipo === 'renovacao' && dataVigenciaFinal) {
         await supabase
           .from('contratos')
-          .update({ renewal_date: fimNovo, data_fim: fimNovo })
+          .update({ renewal_date: dataVigenciaFinal, data_fim: dataVigenciaFinal })
           .eq('id', contratoId)
-      } else if (tipo === 'reajuste') {
+      } else if (!aditivoEditando && tipo === 'reajuste') {
         await supabase
           .from('contratos')
-          .update({ reajuste_date: addMeses(dataVigencia, 12) })
+          .update({ reajuste_date: addMeses(dataVigenciaInicial, 12) })
           .eq('id', contratoId)
-      } else if (tipo === 'plano' && novoPlanoId) {
+      } else if (!aditivoEditando && tipo === 'plano' && novoPlanoId) {
         await supabase
           .from('contratos')
           .update({
@@ -275,12 +287,16 @@ export default function AddendumsV2() {
   }
 
   /** Abre o diálogo para editar um aditivo existente: conteúdo integral do
-   * banco (termo + anexos) voltando completo para as guias. */
+   * termo do banco voltando completo para o editor. */
   const abrirEdicao = (a: AditivoRow) => {
     setAditivoEditando(a)
-    setConteudoEditado(contractConteudoParaHtml(a.content || ''))
+    setConteudoEditado(a.content || '')
     setContratoId(a.contract_id || '')
     if (a.additive_type && TIPOS[a.additive_type]) setTipo(a.additive_type)
+    setDataVigenciaInicial(a.start_date || hojeIso())
+    setDataVigenciaFinal(
+      a.end_date || contratos.find((c) => c.id === a.contract_id)?.data_fim || '',
+    )
     setDialogOpen(true)
   }
 
@@ -469,11 +485,23 @@ export default function AddendumsV2() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>Vigência a partir de</Label>
+              <Label htmlFor="aditivo-vigencia-inicial">
+                Vigência — inicial (criação do termo)
+              </Label>
               <Input
+                id="aditivo-vigencia-inicial"
                 type="date"
-                value={dataVigencia}
-                onChange={(e) => setDataVigencia(e.target.value)}
+                value={dataVigenciaInicial}
+                onChange={(e) => setDataVigenciaInicial(e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="aditivo-vigencia-final">Vigência — final (fim do contrato)</Label>
+              <Input
+                id="aditivo-vigencia-final"
+                type="date"
+                value={dataVigenciaFinal}
+                onChange={(e) => setDataVigenciaFinal(e.target.value)}
               />
             </div>
             {tipo !== 'reajuste' && (
@@ -514,17 +542,15 @@ export default function AddendumsV2() {
             )}
           </div>
 
-          {/* Documento em GUIAS (termo + um anexo por vez), mesmo padrão do
-              formulário de contrato: barra de formatação, sem papel branco e
-              o gravado é o conteúdo INTEGRAL (termo + anexos). */}
+          {/* Documento: apenas o TERMO do aditivo — sem guias de anexos e sem
+              o contrato principal. Barra de formatação e formato do modelo. */}
           {contrato && (
             <div className="grid gap-1">
-              <Label>Documento do aditivo</Label>
-              <AditivoEditorGuias
-                content={conteudoEditado ?? conteudo}
+              <Label>Termo do aditivo</Label>
+              <TermoAditivoEditor
+                value={conteudoEditado ?? conteudo}
                 onChange={setConteudoEditado}
-                labelTermo={aditivoEditando ? 'Termo do Aditivo' : 'Termo'}
-                aiContext={`Aditivo ${TIPOS[tipo]} do contrato ${contrato.numero_contrato || ''} da ${cliente?.name || 'cliente'}`}
+                aiContext={`Termo ${TIPOS[tipo]} do contrato ${contrato.numero_contrato || ''} da ${cliente?.name || 'cliente'}`}
               />
               <div className="mt-2 flex items-center gap-2">
                 <Button
@@ -541,7 +567,8 @@ export default function AddendumsV2() {
                   <Download className="w-4 h-4 mr-1" /> Baixar .docx
                 </Button>
                 <span className="text-xs text-muted-foreground">
-                  Anexos seguem para o .docx como página própria.
+                  Apenas o termo do aditivo é gravado — o contrato principal não é alterado neste
+                  documento.
                 </span>
               </div>
             </div>
@@ -564,13 +591,13 @@ export default function AddendumsV2() {
         </DialogContent>
       </Dialog>
 
-      {/* Cancelar com edição pendente pede confirmação (perderia anexos e
-          formatação digitados). */}
+      {/* Cancelar com edição pendente pede confirmação (perderia a formatação
+          do termo digitada). */}
       <ConfirmDialog
         open={confirmDescartar}
         onOpenChange={setConfirmDescartar}
         title="Descartar alterações?"
-        description="Há alterações não salvas no documento do aditivo (texto editado ou anexos). Ao cancelar, elas serão perdidas."
+        description="Há alterações não salvas no termo do aditivo. Ao cancelar, elas serão perdidas."
         confirmLabel="Descartar"
         destructive
         onConfirm={() => {
