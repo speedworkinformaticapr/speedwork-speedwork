@@ -698,6 +698,7 @@ export default function AdminContratoForm() {
               rolagem; o restante da página permanece visível. */}
           <ContratoEditorGuias
             content={content}
+            contractId={contractId}
             setContent={(v) => {
               setContent(v)
               setContentEditada(true)
