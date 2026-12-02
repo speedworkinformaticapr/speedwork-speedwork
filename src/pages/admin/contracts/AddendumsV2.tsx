@@ -112,6 +112,18 @@ function addMeses(iso: string, meses: number) {
   return d.toISOString().split('T')[0]
 }
 
+/**
+ * Status que BLOQUEIAM nova solicitação de assinatura — comparação
+ * case-insensitive (trim + upper) para não depender da caixa gravada no banco:
+ * 'ASSINATURAS' é o valor gravado pela edge function autentique-create-document
+ * (documento enviado para a Autentique) e 'Assinado' é o gravado pelo webhook
+ * (autentique-webhook) quando todos assinam.
+ */
+export function bloqueadoPorStatus(status: string | null | undefined): boolean {
+  const s = (status || '').trim().toUpperCase()
+  return s === 'ASSINATURAS' || s === 'ASSINADO'
+}
+
 export default function AddendumsV2() {
   const { roles } = useAuth()
   const podeEditar = roles.includes('master') || roles.includes('admin')
@@ -481,12 +493,7 @@ export default function AddendumsV2() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              disabled={
-                                assinandoId === a.id ||
-                                ['Assinaturas', 'ASSINATURAS', 'Assinado'].includes(
-                                  a.status || 'Rascunho',
-                                )
-                              }
+                              disabled={assinandoId === a.id || bloqueadoPorStatus(a.status)}
                               aria-label={`Solicitar assinatura do aditivo ${a.title || ''}`}
                               title="Solicitar assinatura (Autentique)"
                               onClick={() => solicitarAssinatura(a)}

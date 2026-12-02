@@ -26,6 +26,7 @@ import {
   Copy,
   AlertTriangle,
 } from 'lucide-react'
+import { PendenciasAssinatura } from './components/PendenciasAssinatura'
 
 /** Tipos de documento que podem exigir assinatura via Autentique. */
 const TIPOS_DOCUMENTO = [
@@ -89,6 +90,7 @@ interface ContratoLite {
 
 export default function AdminAssinaturas() {
   const { toast } = useToast()
+  const [refreshKey, setRefreshKey] = useState(0)
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -187,6 +189,7 @@ export default function AdminAssinaturas() {
         .eq('id', SYSTEM_DATA_ID)
       if (upErr) throw upErr
       toast({ title: 'Sucesso', description: 'Configurações de assinatura salvas.' })
+      setRefreshKey((k) => k + 1)
     } catch (e: any) {
       console.error(e)
       toast({
@@ -245,10 +248,20 @@ export default function AdminAssinaturas() {
             Integração com a Autentique para assinatura eletrônica de contratos e termos.
           </p>
         </div>
-        <Button variant="outline" onClick={loadAll} disabled={loading}>
+        <Button
+          variant="outline"
+          onClick={() => {
+            loadAll()
+            setRefreshKey((k) => k + 1)
+          }}
+          disabled={loading}
+        >
           <RefreshCw className="w-4 h-4 mr-2" /> Atualizar
         </Button>
       </div>
+
+      {/* Pendências de assinatura — contratos e termos aditivos aguardando assinatura */}
+      <PendenciasAssinatura refreshKey={refreshKey} />
 
       {/* Status da integração */}
       <Card>
