@@ -5,6 +5,7 @@
 // NOVA na impressão — mesmo comportamento que os anexos embutidos já tinham.
 import { supabase } from '@/lib/supabase/client'
 import { contractConteudoParaHtml } from './contract-print'
+import { CONTRATADA } from './contract-speedwork'
 
 /** Template V6 da Speedwork: os anexos do modelo moram em contract_annexes. */
 export const TEMPLATE_V6_ID = 'b0c000b7-6650-43ac-b8ed-6c314af2629c'
@@ -63,6 +64,16 @@ export function montarDocumentoCompletoHtml(corpo: string, secoes: SecaoDocument
     partes.push(`<section class="secao-pagina">\n${comTitulo(secao)}\n</section>`)
   }
   return partes.filter(Boolean).join('\n')
+}
+
+/** Carrega anexos do modelo + aditivos do contrato e junta tudo com o corpo,
+ * na ORDEM DO DOCUMENTO — atalho usado pela visualização e pela impressão. */
+export async function carregarDocumentoCompletoHtml(corpo: string, contratoId: string) {
+  const [anexos, aditivos] = await Promise.all([
+    carregarAnexosModelo(),
+    carregarAditivosDoContrato(contratoId),
+  ])
+  return { html: montarDocumentoCompletoHtml(corpo, [...anexos, ...aditivos]), anexos, aditivos }
 }
 
 /** Linha de assinatura ("____ / Nome — CPF") do bloco impresso. */
