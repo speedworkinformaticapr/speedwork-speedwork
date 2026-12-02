@@ -37,7 +37,6 @@ import {
   Phone,
   Ban,
   ChevronDown,
-  Target,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -354,15 +353,6 @@ export default function AdminDashboard() {
           </h1>
           <p className="text-muted-foreground mt-1">{t('adminDashboard.desc')}</p>
         </div>
-        <div className="flex gap-2">
-          <Button
-            onClick={() => navigate('/admin/athlete-scouting')}
-            className="shadow-lg hover:shadow-xl transition-all"
-          >
-            <Target className="mr-2 h-4 w-4" />
-            Athlete Scouting
-          </Button>
-        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -578,8 +568,6 @@ export default function AdminDashboard() {
                   <TableRow>
                     <TableHead className="w-[60px]">{t('adminDashboard.pos')}</TableHead>
                     <TableHead>{t('adminDashboard.athlete')}</TableHead>
-                    <TableHead>{t('adminDashboard.status')}</TableHead>
-                    <TableHead className="text-right">Ação</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -590,24 +578,11 @@ export default function AdminDashboard() {
                       </TableCell>
                       <TableCell className="font-medium">{atleta.name}</TableCell>
                       <TableCell>{atleta.points} pts</TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-8 px-2 text-xs"
-                          onClick={() =>
-                            atleta.id && navigate(`/admin/athlete-scouting/${atleta.id}`)
-                          }
-                        >
-                          <Target className="h-4 w-4 mr-1" />
-                          Scouting
-                        </Button>
-                      </TableCell>
                     </TableRow>
                   ))}
                   {ranking30.length === 0 && !loading && (
                     <TableRow>
-                      <TableCell colSpan={4} className="text-center text-muted-foreground py-4">
+                      <TableCell colSpan={3} className="text-center text-muted-foreground py-4">
                         Nenhum dado
                       </TableCell>
                     </TableRow>
