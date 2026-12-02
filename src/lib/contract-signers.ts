@@ -18,14 +18,19 @@ export interface SignerRow {
   role: string
   order_index: number | null
   status: string | null
+  viewed_at?: string | null
+  signed_at?: string | null
   profiles?: { name: string; email?: string | null } | null
 }
 
 export async function fetchSigners(contractId: string): Promise<SignerRow[]> {
   const { data } = await supabase
     .from('contract_signers')
-    .select('id, profile_id, role, order_index, status, profiles(name, email)')
+    .select(
+      'id, profile_id, role, order_index, status, viewed_at, signed_at, profiles(name, email)',
+    )
     .eq('contract_id', contractId)
+    .is('contract_additive_id', null)
     .order('order_index', { ascending: true })
   return (data as SignerRow[]) || []
 }

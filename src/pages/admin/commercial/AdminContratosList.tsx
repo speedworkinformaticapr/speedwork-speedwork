@@ -12,7 +12,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
-import { Edit, Trash2, Eye, AlertTriangle } from 'lucide-react'
+import { Edit, Trash2, Eye, AlertTriangle, PenLine } from 'lucide-react'
+import { AssinaturasDialog } from './components/AssinaturasDialog'
 import { ContractsNav } from './contracts/ContractsNav'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -38,6 +39,10 @@ export default function AdminContratosList({
   const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
+  const [assinaturasAlvo, setAssinaturasAlvo] = useState<{
+    id: string
+    numero: string | null
+  } | null>(null)
   const { isAdmin, role } = useUserRole()
 
   const canEdit = isAdmin || role === 'legal' || role === 'master'
@@ -287,6 +292,20 @@ export default function AdminContratosList({
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right whitespace-nowrap">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title="Assinaturas"
+                          aria-label={`Ver assinaturas do contrato ${item.numero_contrato || ''}`}
+                          onClick={() =>
+                            setAssinaturasAlvo({
+                              id: item.id,
+                              numero: item.numero_contrato || null,
+                            })
+                          }
+                        >
+                          <PenLine className="h-4 w-4" />
+                        </Button>
                         <Button variant="ghost" size="icon" asChild title="Visualizar">
                           <Link to={`/admin/commercial/contracts/${item.id}`}>
                             <Eye className="h-4 w-4" />
@@ -331,6 +350,15 @@ export default function AdminContratosList({
         cancelLabel="Cancelar"
         destructive
         onConfirm={() => recordToDelete && handleDelete(recordToDelete.id)}
+      />
+
+      <AssinaturasDialog
+        open={!!assinaturasAlvo}
+        onOpenChange={(open) => {
+          if (!open) setAssinaturasAlvo(null)
+        }}
+        contractId={assinaturasAlvo?.id ?? null}
+        numeroContrato={assinaturasAlvo?.numero ?? null}
       />
     </div>
   )

@@ -562,21 +562,37 @@ export default function AdminContratoForm() {
       </div>
 
       <Tabs defaultValue="cliente" className="w-full">
-        <TabsList className="grid w-full grid-cols-5 mb-6">
-          <TabsTrigger value="cliente">Cliente</TabsTrigger>
+        <TabsList className="grid w-full grid-cols-4 mb-6">
+          <TabsTrigger value="cliente">Cliente e Signatários</TabsTrigger>
           <TabsTrigger value="servicos">Serviços</TabsTrigger>
           <TabsTrigger value="faturamento">Faturamento</TabsTrigger>
-          <TabsTrigger value="signatarios">Signatários</TabsTrigger>
           <TabsTrigger value="contrato">Contratos e Aditivos</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="cliente" className="space-y-4 bg-card p-6 border rounded-xl">
+        {/* GUIA ÚNICA: dados do cliente + signatários no mesmo lugar (pedido da
+            usuária — as antigas guias "Cliente" e "Signatários" viraram uma só). */}
+        <TabsContent value="cliente" className="space-y-6 bg-card p-6 border rounded-xl">
           <ClienteSectionFields
             form={form}
             update={updateForm}
             clientes={clientes}
             onAddCliente={() => setNewClientOpen(true)}
           />
+          <div className="border-t pt-6 space-y-4">
+            <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
+              Signatários ({signatarios.length})
+            </h3>
+            <SignatariosSectionFields
+              clientes={clientes}
+              novoSig={novoSig}
+              setNovoSig={setNovoSig}
+              signatarios={signatarios}
+              addSignatario={addSignatario}
+              removeSignatario={removeSignatario}
+              update={updateForm}
+              form={form}
+            />
+          </div>
         </TabsContent>
 
         <TabsContent value="faturamento" className="space-y-6 bg-card p-6 border rounded-xl">
@@ -600,19 +616,6 @@ export default function AdminContratoForm() {
             setSelectedServices={setSelectedServices}
             setValorManual={setValorManual}
             totalServicos={totalServicos}
-          />
-        </TabsContent>
-
-        <TabsContent value="signatarios" className="space-y-4 bg-card p-6 border rounded-xl">
-          <SignatariosSectionFields
-            clientes={clientes}
-            novoSig={novoSig}
-            setNovoSig={setNovoSig}
-            signatarios={signatarios}
-            addSignatario={addSignatario}
-            removeSignatario={removeSignatario}
-            update={updateForm}
-            form={form}
           />
         </TabsContent>
 
