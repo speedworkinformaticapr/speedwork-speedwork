@@ -1,0 +1,90 @@
+// Montagem do CONTRATO COMPLETO para visualização e impressão: corpo V6
+// (contratos.content) + anexos do modelo (contract_annexes do template
+// 'SGC4WEB - V6') + aditivos do contrato (contract_additives, em ordem de
+// additive_number). Cada anexo/aditivo vira uma seção que começa em PÁGINA
+// NOVA na impressão — mesmo comportamento que os anexos embutidos já tinham.
+import { supabase } from '@/lib/supabase/client'
+import { contractConteudoParaHtml } from './contract-print'
+
+/** Template V6 da Speedwork: os anexos do modelo moram em contract_annexes. */
+export const TEMPLATE_V6_ID = 'b0c000b7-6650-43ac-b8ed-6c314af2629c'
+
+export interface SecaoDocumento {
+  titulo: string
+  html: string
+}
+
+/** Anexos do modelo V6 (contract_annexes), na ordem de version. */
+export async function carregarAnexosModelo(): Promise<SecaoDocumento[]> {
+  const { data } = await supabase
+    .from('contract_annexes')
+    .select('annex_type, version, content')
+    .eq('contract_id', TEMPLATE_V6_ID)
+    .order('version')
+  return (data || []).map((a: { annex_type: string | null; content: string | null }) => ({
+    titulo: a.annex_type || 'Anexo',
+    html: contractConteudoParaHtml(a.content || ''),
+  }))
+}
+
+/** Aditivos do contrato (contract_additives), ordenados por additive_number. */
+export async function carregarAditivosDoContrato(contratoId: string): Promise<SecaoDocumento[]> {
+  const { data } = await supabase
+    .from('contract_additives')
+    .select('title, additive_number, content')
+    .eq('contract_id', contratoId)
+    .order('additive_number')
+  return (data || []).map(
+    (a: { title: string | null; additive_number: number | null; content: string | null }) => ({
+      titulo:
+        a.title || `Termo Aditivo${a.additive_number != null ? ` Nº ${a.additive_number}` : ''}`,
+      html: contractConteudoParaHtml(a.content || ''),
+    }),
+  )
+}
+
+/** Título de seção embutido no HTML quando o conteúdo não traz o seu próprio
+ * heading (anexos do modelo trazem h2 "ANEXO …"; termo aditivo traz h2 próprio). */
+function comTitulo(secao: SecaoDocumento): string {
+  if (/<h[1-3][\s>]/i.test(secao.html)) return secao.html
+  return `<h2>${secao.titulo}</h2>\n${secao.html}`
+}
+
+/**
+ * Documento completo em HTML na ordem do documento: corpo + anexos do modelo +
+ * aditivos. Na tela, as seções ficam num fluxo único (rolagem contínua — sem
+ * caixas empilhadas); na impressão cada seção recebe page-break via
+ * .secao-pagina (contract-print.ts).
+ */
+export function montarDocumentoCompletoHtml(corpo: string, secoes: SecaoDocumento[]): string {
+  const partes: string[] = [corpo]
+  for (const secao of secoes) {
+    if (!secao.html.trim()) continue
+    partes.push(`<section class="secao-pagina">\n${comTitulo(secao)}\n</section>`)
+  }
+  return partes.filter(Boolean).join('\n')
+}
+
+/** Linha de assinatura ("____ / Nome — CPF") do bloco impresso. */
+function linhaAssinatura(nome: string, cpf?: string | null): string {
+  return `<p class="assinatura-linha">______________________________________<br/>${nome}${cpf ? ` — CPF: ${cpf}` : ''}</p>`
+}
+
+/**
+ * Bloco de ASSINATURAS da versão impressa, conforme o modelo: representante da
+ * CONTRATANTE, representante da CONTRATADA e as duas testemunhas padrão.
+ */
+export function blocoAssinaturasHtml(opts: {
+  contratante?: string | null
+  contratanteCpf?: string | null
+}): string {
+  const linhas: string[] = []
+  if (opts.contratante) {
+    linhas.push(linhaAssinatura(opts.contratante, opts.contratanteCpf))
+  }
+  linhas.push(linhaAssinatura(CONTRATADA.representante, CONTRATADA.cpf))
+  for (const t of CONTRATADA.testemunhas) {
+    linhas.push(linhaAssinatura(t.nome, t.cpf))
+  }
+  return linhas.join('\n')
+}
