@@ -74,7 +74,7 @@ export function ContratoEditorGuias({ content, setContent, aiContext }: Contrato
         <TabsTrigger value={ABA_CORPO}>Corpo do Contrato</TabsTrigger>
         {anexos.map((secao, i) => (
           <TabsTrigger key={secao.key} value={secao.key}>
-            {rotuloAba(secao.title, i)}
+            {rotuloSecao(secao, i)}
           </TabsTrigger>
         ))}
       </TabsList>
@@ -97,7 +97,7 @@ export function ContratoEditorGuias({ content, setContent, aiContext }: Contrato
             aria-label={
               secao.key === 'contrato'
                 ? 'Conteúdo do corpo do contrato'
-                : `Conteúdo do ${rotuloAba(secao.title, anexos.indexOf(secao))}`
+                : `Conteúdo do ${rotuloSecao(secao, anexos.indexOf(secao))}`
             }
           />
         </TabsContent>
@@ -106,8 +106,16 @@ export function ContratoEditorGuias({ content, setContent, aiContext }: Contrato
   )
 }
 
-/** Rótulo curto da guia: "Anexo 1", "Anexo 2", ... a partir de "ANEXO 1 – …". */
-function rotuloAba(titulo: string, indice: number): string {
-  const m = titulo.match(/^ANEXO\s+([IVXLC]+|\d+)/i)
+/** Rótulo curto da guia, conforme a seção: "Anexo 1".."Anexo 5" nos anexos
+ * (a partir de "ANEXO 1 – …") e "Termo Aditivo 1".."Termo Aditivo N" nos
+ * aditivos (key "aditivo:…", título "Aditivo N – …" do ModeloContratoSeletor
+ * ou "Termo Aditivo N" de montarConteudoEmSecoes) — sem rótulo duplicado. */
+function rotuloSecao(secao: ContractSection, indice: number): string {
+  if (secao.key.startsWith('aditivo:')) {
+    const numero =
+      secao.title.match(/^(?:Aditivo|Termo Aditivo)\s*(?:N[ºo°]?\s*)?(\d+)/i)?.[1] ?? ''
+    return numero ? `Termo Aditivo ${numero}` : `Termo Aditivo ${indice + 1}`
+  }
+  const m = secao.title.match(/^ANEXO\s+([IVXLC]+|\d+)/i)
   return m ? `Anexo ${m[1]}` : `Anexo ${indice + 1}`
 }
