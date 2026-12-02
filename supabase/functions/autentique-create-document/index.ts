@@ -1,5 +1,6 @@
 // Edge function: cria documentos na Autentique para o módulo de contratos.
-// Tipos suportados: 'contrato', 'cancelamento' e 'termo_responsabilidade' (Rodada 2).
+// Tipos suportados: 'contrato', 'cancelamento', 'termo_responsabilidade' (Rodada 2)
+// e 'aditivo' (Rodada 2 — assinatura do Termo Aditivo, mesma ordem de signatários).
 // Autenticação: JWT válido (usuário admin/master). A API key vive SOMENTE no secret
 // AUTENTIQUE_API_KEY — nunca no banco nem no frontend.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'

@@ -8,11 +8,18 @@ export interface AutentiqueCreateResult {
   name: string
 }
 
-/** Cria o documento na Autentique para um contrato (CONTRATADA → CONTRATANTE). */
+/** Tipos de documento suportados pelo fluxo de assinatura. */
+export type AutentiqueDocumentType =
+  | 'contrato'
+  | 'cancelamento'
+  | 'termo_responsabilidade'
+  | 'aditivo'
+
 export async function criarDocumentoAutentique(
   contractId: string,
-  documentType: 'contrato' | 'cancelamento' | 'termo_responsabilidade' = 'contrato',
+  documentType: AutentiqueDocumentType = 'contrato',
   content?: string,
+  additiveId?: string,
 ): Promise<AutentiqueCreateResult> {
   const { data: sessionData } = await supabase.auth.getSession()
   const token = sessionData?.session?.access_token
@@ -31,6 +38,7 @@ export async function criarDocumentoAutentique(
         contract_id: contractId,
         document_type: documentType,
         content,
+        additive_id: additiveId,
       }),
     },
   )
