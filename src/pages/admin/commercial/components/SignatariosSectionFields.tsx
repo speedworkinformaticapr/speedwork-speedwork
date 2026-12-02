@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/select'
 import { maskDocument } from '@/lib/cpf-cnpj'
 import { Plus, Trash2 } from 'lucide-react'
+import { ClienteCombobox } from './ClienteCombobox'
 import { SIGNER_ROLES, type SignerRow } from '@/lib/contract-signers'
 import type { ClientInfo, SignatarioNovo } from './contrato-form-types'
 
@@ -68,21 +69,24 @@ export function SignatariosSectionFields({
         <div className="flex gap-2 items-end">
           <div className="flex-1 space-y-1">
             <Label className="text-xs">Perfil</Label>
-            <Select
+            <ClienteCombobox
+              clientes={clientes}
               value={novoSig.profile_id}
-              onValueChange={(v) => setNovoSig({ ...novoSig, profile_id: v })}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Selecione o perfil" />
-              </SelectTrigger>
-              <SelectContent>
-                {clientes.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.nome}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              onSelect={(c) => {
+                // Preenche o perfil escolhido e os dados que faltarem: o CPF
+                // (documento do cadastro) vai junto quando o campo estiver
+                // vazio. "Cliente não cadastrado" limpa o perfil e volta à
+                // digitação manual. O papel (Contratante/Contratado/testemunha)
+                // segue escolhido no campo ao lado.
+                setNovoSig({
+                  ...novoSig,
+                  profile_id: c?.id ?? '',
+                  cpf: novoSig.cpf || c?.cnpj || '',
+                })
+              }}
+              ariaLabel="Buscar e selecionar o perfil do signatário"
+              placeholder="Selecione o perfil"
+            />
           </div>
           <div className="w-48 space-y-1">
             <Label className="text-xs">Papel</Label>

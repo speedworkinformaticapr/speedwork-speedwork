@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Plus } from 'lucide-react'
+import { ClienteCombobox } from './ClienteCombobox'
 import type { ClientInfo, Conta, Servico } from './contrato-form-types'
 
 export type FormState = {
@@ -47,6 +48,23 @@ export function ClienteSectionFields({
   clientes: ClientInfo[]
   onAddCliente: () => void
 }) {
+  const selecionado = clientes.find((c) => c.id === form.cliente_id) || null
+  const repNome = (form.cliente_representante_nome as string) || ''
+  const repCpf = (form.cliente_representante_cpf as string) || ''
+
+  /** Escolha no combobox: grava o cliente e PREENCHE AUTOMATICAMENTE o
+   *  representante (nome + CPF) nos campos ainda vazios — o que o usuário
+   *  digitou manualmente prevalece. "Cliente não cadastrado" limpa a seleção
+   *  e deixa os campos livres para digitação manual. */
+  const escolherCliente = (c: ClientInfo | null) => {
+    const patch: Record<string, unknown> = { cliente_id: c?.id ?? '' }
+    if (c) {
+      if (!repNome) patch.cliente_representante_nome = c.nome
+      if (!repCpf && c.cnpj) patch.cliente_representante_cpf = c.cnpj
+    }
+    update(patch)
+  }
+
   return (
     <div className="space-y-4">
       <fieldset className="space-y-4">
@@ -54,18 +72,13 @@ export function ClienteSectionFields({
         <div className="space-y-2">
           <Label htmlFor="contrato-cliente">Cliente *</Label>
           <div className="flex gap-2">
-            <Select value={form.cliente_id} onValueChange={(v) => update({ cliente_id: v })}>
-              <SelectTrigger id="contrato-cliente" className="flex-1">
-                <SelectValue placeholder="Selecione o cliente" />
-              </SelectTrigger>
-              <SelectContent>
-                {clientes.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.nome}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ClienteCombobox
+              id="contrato-cliente"
+              clientes={clientes}
+              value={form.cliente_id}
+              onSelect={escolherCliente}
+              ariaLabel="Buscar e selecionar o cliente"
+            />
             <Button
               type="button"
               variant="outline"
@@ -77,6 +90,32 @@ export function ClienteSectionFields({
             </Button>
           </div>
         </div>
+        {selecionado && (
+          <div
+            aria-live="polite"
+            className="rounded-md border bg-muted/20 px-3 py-2 text-xs space-y-1"
+          >
+            <p>
+              <span className="font-medium">Nome/Razão social:</span> {selecionado.nome}
+            </p>
+            {selecionado.cnpj && (
+              <p>
+                <span className="font-medium">CNPJ/CPF:</span> {selecionado.cnpj}
+              </p>
+            )}
+            {selecionado.endereco && (
+              <p>
+                <span className="font-medium">Endereço:</span> {selecionado.endereco}
+              </p>
+            )}
+            {repNome && (
+              <p>
+                <span className="font-medium">Representante:</span> {repNome}
+                {repCpf ? ` — CPF: ${repCpf}` : ''}
+              </p>
+            )}
+          </div>
+        )}
       </fieldset>
       <p className="text-xs text-muted-foreground">
         O conteúdo do documento é gerado a partir do modelo V6 da Speedwork — os dados do

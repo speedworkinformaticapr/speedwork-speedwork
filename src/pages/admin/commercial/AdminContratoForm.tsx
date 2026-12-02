@@ -44,6 +44,7 @@ import {
   ServicosSectionFields,
 } from './components/ContratoGuiasFields'
 import { SignatariosSectionFields } from './components/SignatariosSectionFields'
+import type { SignatarioNovo } from './components/contrato-form-types'
 import {
   fetchClienteDocInfo,
   fetchPlanLimits,
@@ -96,7 +97,11 @@ export default function AdminContratoForm() {
   const [services, setServices] = useState<any[]>([])
   const [selectedServices, setSelectedServices] = useState<string[]>([])
   const [signatarios, setSignatarios] = useState<SignerRow[]>([])
-  const [novoSig, setNovoSig] = useState({ profile_id: '', role: 'Contratante' })
+  const [novoSig, setNovoSig] = useState<SignatarioNovo>({
+    profile_id: '',
+    role: 'Contratante',
+    cpf: '',
+  })
   // % Desconto Adicional: substitui o campo de valor na guia Faturamento.
   const [descontoPercentual, setDescontoPercentual] = useState(0)
   // id do contrato em edição — passa a valer também quando um contrato novo é
@@ -119,10 +124,16 @@ export default function AdminContratoForm() {
       .then(({ data }) => setPlanoContas(data || []))
     supabase
       .from('profiles')
-      .select('id, name')
+      .select('id, name, cpf_cnpj, address, email')
       .eq('is_client', true)
       .then(({ data }) => {
-        const mapped = (data || []).map((p) => ({ id: p.id, nome: p.name }))
+        const mapped = (data || []).map((p) => ({
+          id: p.id,
+          nome: p.name ?? '',
+          cnpj: p.cpf_cnpj,
+          endereco: p.address,
+          email: p.email,
+        }))
         setClientes(mapped)
       })
     supabase
@@ -445,7 +456,16 @@ export default function AdminContratoForm() {
       .select()
       .single()
     if (data) {
-      setClientes([...clientes, { id: data.id, nome: data.name }])
+      setClientes([
+        ...clientes,
+        {
+          id: data.id,
+          nome: data.name,
+          cnpj: data.cpf_cnpj,
+          endereco: data.address,
+          email: data.email,
+        },
+      ])
       setForm({ ...form, cliente_id: data.id })
       setNewClientOpen(false)
       setNewClientName('')
@@ -503,7 +523,7 @@ export default function AdminContratoForm() {
       },
     ]
     setSignatarios(novaLista)
-    setNovoSig({ profile_id: '', role: 'Contratante' })
+    setNovoSig({ profile_id: '', role: 'Contratante', cpf: '' })
     // Contrato novo: salva na hora (status CRIADO) para persistir o signatário.
     if (!contractId) {
       const salvoId = await persistContrato(CONTRACT_STATUS.CRIADO)
