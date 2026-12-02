@@ -1,5 +1,11 @@
 import { UseFormReturn } from 'react-hook-form'
+import { useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Copy, ShieldAlert } from 'lucide-react'
+import { useUserRole } from '@/hooks/use-user-role'
+import { useToast } from '@/hooks/use-toast'
 import {
   FormField,
   FormItem,
@@ -17,6 +23,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { SystemDataFormValues } from '../schema'
+import { AutentiqueWebhookCard } from './AutentiqueWebhookCard'
 
 export function SystemIntegrationsTab({ form }: { form: UseFormReturn<SystemDataFormValues> }) {
   const activeGateway = form.watch('active_payment_gateway') || 'stripe'
@@ -382,6 +389,9 @@ export function SystemIntegrationsTab({ form }: { form: UseFormReturn<SystemData
           </div>
         </CardContent>
       </Card>
+
+      {/* Webhook da Autentique */}
+      <AutentiqueWebhookCard form={form} />
     </div>
   )
 }

@@ -96,6 +96,7 @@ export const systemDataSchema = z.object({
   smtp_sender_email: z.string().optional(),
   correios_token: z.string().optional(),
   mercadolivre_token: z.string().optional(),
+  autentique_webhook_secret: z.string().optional(),
 })
 
 export type SystemDataFormValues = z.infer<typeof systemDataSchema>

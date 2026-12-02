@@ -119,6 +119,7 @@ export default function AdminSystemData() {
           smtp_sender_email: ints.smtp_sender_email || '',
           correios_token: ints.correios_token || '',
           mercadolivre_token: ints.mercadolivre_token || '',
+          autentique_webhook_secret: ints.autentique_webhook_secret || '',
 
           // Stripe / Asaas tables config
           stripe_public_key: stripe.public_key || ints.stripe_public_key || '',
@@ -229,6 +230,8 @@ export default function AdminSystemData() {
           values.recaptcha_site_key ?? currentIntegrations.recaptcha_site_key ?? null,
         recaptcha_secret_key:
           values.recaptcha_secret_key ?? currentIntegrations.recaptcha_secret_key ?? null,
+        autentique_webhook_secret:
+          values.autentique_webhook_secret ?? currentIntegrations.autentique_webhook_secret ?? null,
         accessibility_enabled:
           values.accessibility_enabled ?? currentIntegrations.accessibility_enabled ?? false,
         active_payment_gateway:
