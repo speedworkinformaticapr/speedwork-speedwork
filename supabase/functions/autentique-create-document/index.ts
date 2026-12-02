@@ -9,6 +9,7 @@ import {
   cleanDoc,
   findSignerByDocument,
   type AutentiqueMutationResult,
+  type AutentiqueSignerInput,
 } from '../_shared/autentique.ts'
 import { requireAdmin } from '../_shared/auth.ts'
 
@@ -125,7 +126,9 @@ Deno.serve(async (req) => {
 
     const { data: contrato, error: contratoError } = await supabase
       .from('contratos')
-      .select('id, numero_contrato, cliente_id, profiles:cliente_id(name, email, cpf_cnpj)')
+      .select(
+        'id, numero_contrato, cliente_id, testemunha_contratante_nome, testemunha_contratante_cpf, testemunha_contratante_email, testemunha_contratada_nome, testemunha_contratada_cpf, testemunha_contratada_email, profiles:cliente_id(name, email, cpf_cnpj)',
+      )
       .eq('id', contract_id)
       .single()
     if (contratoError || !contrato) {
@@ -224,6 +227,64 @@ Deno.serve(async (req) => {
       signers.push(await montarSigner(cliente.name, (cliente as any).email, clienteDoc))
     }
 
+    // ===== Testemunhas do contrato — APÓS as partes =====
+    // Os 6 campos testemunha_* de contratos (CONTRATANTE e CONTRATADA). Sem
+    // nome, a testemunha daquela posição não entra no documento. A testemunha
+    // SEM cadastro (profile_id nulo) é aceita em contract_signers.
+    const montarTestemunha = (
+      nome: string | null | undefined,
+      email: string | null | undefined,
+      cpf: string | null | undefined,
+      ordem: number,
+    ) => {
+      const nomeLimpo = (nome || '').trim()
+      if (!nomeLimpo) return null
+      const doc = cleanDoc(cpf)
+      const signer: AutentiqueSignerInput = doc
+        ? {
+            action: 'SIGN_AS_A_WITNESS' as const,
+            name: nomeLimpo,
+            email: email || undefined,
+            docs: [{ number: doc }],
+          }
+        : { action: 'SIGN_AS_A_WITNESS' as const, name: nomeLimpo, email: email || undefined }
+      return {
+        signer,
+        row: {
+          role: 'Testemunha',
+          order_index: ordem,
+          email: email || null,
+          nome: nomeLimpo,
+          cpf: doc,
+        },
+      }
+    }
+
+    const testemunhasDef = [
+      montarTestemunha(
+        (contrato as any).testemunha_contratante_nome,
+        (contrato as any).testemunha_contratante_email,
+        (contrato as any).testemunha_contratante_cpf,
+        100,
+      ),
+      montarTestemunha(
+        (contrato as any).testemunha_contratada_nome,
+        (contrato as any).testemunha_contratada_email,
+        (contrato as any).testemunha_contratada_cpf,
+        101,
+      ),
+    ].filter(Boolean) as {
+      signer: AutentiqueSignerInput
+      row: { role: string; order_index: number; email: string | null; nome: string; cpf: string }
+    }[]
+
+    // Quantidade de assinaturas de PARTES no array enviado à Autentique — as
+    // testemunhas vêm depois, então a assinatura delas é updates[partesCount + j].
+    const partesCount = signers.length
+    for (const t of testemunhasDef) {
+      signers.push(t.signer)
+    }
+
     // ===== Criação do documento =====
     // O PDF do documento é o conteúdo do contrato/termo (texto simples a partir do HTML).
     const text = htmlToPlainText(content || docName)
@@ -260,6 +321,23 @@ Deno.serve(async (req) => {
     // cancelamento / termo_responsabilidade: contract_cancel_documents (Rodada 2)
     if (document_type === 'contrato') {
       const updates = doc.signatures || []
+
+      // ===== Testemunhas: gravar em contract_signers APÓS as partes (ordem
+      // 100/101), sem perfil cadastrado — role livre e profile_id nulo são
+      // aceitos; é o que permite testemunha de fora da plataforma.
+      if (testemunhasDef.length > 0) {
+        const { error: insTError } = await supabaseAdmin.from('contract_signers').insert(
+          testemunhasDef.map((t) => ({
+            contract_id,
+            profile_id: null,
+            role: t.row.role,
+            order_index: t.row.order_index,
+            status: 'Pendente',
+          })),
+        )
+        if (insTError) throw insTError
+      }
+
       // Persiste public_id/signature_id nas linhas de signatários em ordem
       // (com o perfil, para o envio dos e-mails de assinatura). Somente as
       // linhas do CONTRATO — as do aditivo têm contract_additive_id.
@@ -269,6 +347,10 @@ Deno.serve(async (req) => {
         .eq('contract_id', contract_id)
         .is('contract_additive_id', null)
         .order('order_index')
+
+      // E-mail/nome das testemunhas (sem perfil em contract_signers): mapa
+      // order_index → dados vindos dos campos testemunha_* do contrato.
+      const testemunhaPorOrdem = new Map(testemunhasDef.map((t) => [t.row.order_index, t.row]))
 
       for (let i = 0; i < (rows || []).length; i++) {
         const sig = updates[i]
@@ -302,22 +384,26 @@ Deno.serve(async (req) => {
         .eq('id', contract_id)
 
       // E-mails com o link de assinatura para cada signatário da guia
-      // (falha de envio não desfaz a coleta — loga e segue).
+      // (falha de envio não desfaz a coleta — loga e segue). Testemunha (sem
+      // perfil): e-mail e nome vêm dos campos testemunha_* do contrato.
       const emailsFalha: string[] = []
       for (let i = 0; i < (rows || []).length; i++) {
         const link = updates[i]?.link?.shortLink
         if (!link) continue
         const row: any = (rows || [])[i] as any
         const p = row.profiles || {}
-        const email =
-          p.email || (row.profile_id === (cliente as any)?.id ? (cliente as any)?.email : null)
+        const t = row.profile_id == null ? testemunhaPorOrdem.get(row.order_index) : undefined
+        const email = t
+          ? t.email
+          : p.email || (row.profile_id === (cliente as any)?.id ? (cliente as any)?.email : null)
+        const nomeDestinatario = p.name || t?.nome || ''
         if (!email) continue
         const { error: sendErr } = await supabaseAdmin.functions.invoke('send-email', {
           body: {
             type: 'custom',
             email,
             subject: `Assinatura pendente — ${doc.name}`,
-            html: `<p>Olá <strong>${p.name || ''}</strong>,</p><p>Você tem um documento para assinar: <strong>${doc.name}</strong>.</p><p>Acesse o link da Autentique para assinar:</p><p style="text-align:center;margin:24px 0;"><a href="${link}" style="background-color:#4f46e5;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold;">Assinar documento</a></p><p>Se o botão não funcionar, copie e cole este endereço no navegador:<br>${link}</p>`,
+            html: `<p>Olá <strong>${nomeDestinatario}</strong>,</p><p>Você tem um documento para assinar: <strong>${doc.name}</strong>.</p><p>Acesse o link da Autentique para assinar:</p><p style="text-align:center;margin:24px 0;"><a href="${link}" style="background-color:#4f46e5;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold;">Assinar documento</a></p><p>Se o botão não funcionar, copie e cole este endereço no navegador:<br>${link}</p>`,
           },
         })
         if (sendErr) emailsFalha.push(email)

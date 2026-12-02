@@ -23,6 +23,123 @@ import { ClienteCombobox } from './ClienteCombobox'
 import { SIGNER_ROLES, type SignerRow } from '@/lib/contract-signers'
 import type { ClientInfo, SignatarioNovo } from './contrato-form-types'
 
+/** Campos de testemunha do contrato (por parte, nome + CPF + e-mail). */
+export type TestemunhaFields = {
+  testemunha_contratante_nome?: string
+  testemunha_contratante_cpf?: string
+  testemunha_contratante_email?: string
+  testemunha_contratada_nome?: string
+  testemunha_contratada_cpf?: string
+  testemunha_contratada_email?: string
+}
+
+/** Par de campos de testemunha de UMA parte (CONTRATANTE ou CONTRATADA). */
+function TestemunhaCampos({
+  titulo,
+  prefixo,
+  clientes,
+  form,
+  update,
+}: {
+  titulo: string
+  prefixo: 'contratante' | 'contratada'
+  clientes: ClientInfo[]
+  form: TestemunhaFields
+  update: (patch: Record<string, unknown>) => void
+}) {
+  const nomeAtual = form[`testemunha_${prefixo}_nome`] || ''
+  const cpfAtual = form[`testemunha_${prefixo}_cpf`] || ''
+  const emailAtual = form[`testemunha_${prefixo}_email`] || ''
+
+  // Escolha no combobox: preenche nome, CPF e e-mail do cadastro. A digitação
+  // manual do usuário continua podendo sobrepor tudo depois.
+  const onSelectTestemunha = (c: ClientInfo | null) => {
+    if (!c) {
+      update({
+        [`testemunha_${prefixo}_nome`]: '',
+        [`testemunha_${prefixo}_cpf`]: '',
+        [`testemunha_${prefixo}_email`]: '',
+      })
+      return
+    }
+    update({
+      [`testemunha_${prefixo}_nome`]: c.nome || '',
+      [`testemunha_${prefixo}_cpf`]: c.cnpj ? maskDocument(c.cnpj) : '',
+      [`testemunha_${prefixo}_email`]: c.email || '',
+    })
+  }
+
+  // Perfil selecionado = o cadastro cujo nome bate com o campo nome.
+  const perfilSelecionado = clientes.find((c) => c.nome === nomeAtual) || null
+
+  return (
+    <div className="rounded-md border bg-muted/20 p-3 space-y-2">
+      <Label className="text-sm font-medium">{titulo}</Label>
+      <div className="grid gap-2 sm:grid-cols-3">
+        <div className="space-y-1">
+          <Label className="text-xs" htmlFor={`testemunha-${prefixo}-perfil`}>
+            Do cadastro
+          </Label>
+          <ClienteCombobox
+            clientes={clientes}
+            value={perfilSelecionado?.id || ''}
+            onSelect={onSelectTestemunha}
+            ariaLabel={`Buscar testemunha da ${titulo} no cadastro`}
+            placeholder="Selecione ou digite manual"
+          />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs" htmlFor={`testemunha-${prefixo}-nome`}>
+            Nome
+          </Label>
+          <Input
+            id={`testemunha-${prefixo}-nome`}
+            placeholder="Nome completo da testemunha"
+            autoComplete="off"
+            className="h-9"
+            value={nomeAtual}
+            onChange={(e) => update({ [`testemunha_${prefixo}_nome`]: e.target.value })}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs" htmlFor={`testemunha-${prefixo}-cpf`}>
+            CPF
+          </Label>
+          <Input
+            id={`testemunha-${prefixo}-cpf`}
+            inputMode="numeric"
+            placeholder="000.000.000-00"
+            autoComplete="off"
+            className="h-9"
+            value={cpfAtual}
+            onChange={(e) =>
+              update({ [`testemunha_${prefixo}_cpf`]: maskDocument(e.target.value) })
+            }
+          />
+        </div>
+      </div>
+      <div className="space-y-1 max-w-sm">
+        <Label className="text-xs" htmlFor={`testemunha-${prefixo}-email`}>
+          E-mail (para assinar pela Autentique)
+        </Label>
+        <Input
+          id={`testemunha-${prefixo}-email`}
+          type="email"
+          placeholder="testemunha@email.com"
+          autoComplete="off"
+          className="h-9"
+          value={emailAtual}
+          onChange={(e) => update({ [`testemunha_${prefixo}_email`]: e.target.value })}
+        />
+        <p className="text-xs text-muted-foreground">
+          Escolhida do cadastro, o e-mail vem preenchido; digitada manualmente, informe o e-mail
+          para receber o link de assinatura.
+        </p>
+      </div>
+    </div>
+  )
+}
+
 export function SignatariosSectionFields({
   clientes,
   novoSig,
@@ -40,12 +157,8 @@ export function SignatariosSectionFields({
   signatarios: SignerRow[]
   addSignatario: () => void
   removeSignatario: (pid: string) => void
-  update: (patch: {
-    cliente_representante_nome?: string
-    cliente_representante_cpf?: string
-    cliente_email_notificacao?: string
-  }) => void
-  form: {
+  update: (patch: Record<string, unknown>) => void
+  form: TestemunhaFields & {
     cliente_representante_nome?: string
     cliente_representante_cpf?: string
     cliente_email_notificacao?: string
@@ -180,6 +293,31 @@ export function SignatariosSectionFields({
             )}
           </div>
         )}
+        {/* Testemunhas do contrato (CONTRATANTE e CONTRATADA) — gravadas nos
+            campos testemunha_* e enviadas à Autentique após as partes. */}
+        <div className="space-y-2 pt-2 border-t">
+          <Label>Testemunhas do Contrato</Label>
+          {!compacta && (
+            <p className="text-sm text-muted-foreground">
+              Opcional. Entram no documento após as partes, com assinatura de testemunha na
+              Autentique.
+            </p>
+          )}
+          <TestemunhaCampos
+            titulo="Testemunha da CONTRATANTE"
+            prefixo="contratante"
+            clientes={clientes}
+            form={form}
+            update={update}
+          />
+          <TestemunhaCampos
+            titulo="Testemunha da CONTRATADA"
+            prefixo="contratada"
+            clientes={clientes}
+            form={form}
+            update={update}
+          />
+        </div>
         <div className="space-y-2 mt-2">
           {signatarios.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nenhum signatário adicionado.</p>

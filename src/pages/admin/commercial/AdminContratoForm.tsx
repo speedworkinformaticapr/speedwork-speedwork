@@ -79,6 +79,12 @@ export default function AdminContratoForm() {
     cliente_representante_cpf: '',
     cliente_email_notificacao: '',
     observacoes: '',
+    testemunha_contratante_nome: '',
+    testemunha_contratante_cpf: '',
+    testemunha_contratante_email: '',
+    testemunha_contratada_nome: '',
+    testemunha_contratada_cpf: '',
+    testemunha_contratada_email: '',
   })
   // Conteúdo integral (corpo V6 + anexos) persistido em contratos.content.
   const [content, setContent] = useState('')
@@ -378,6 +384,17 @@ export default function AdminContratoForm() {
     if (!payload.cliente_representante_nome) payload.cliente_representante_nome = null
     if (!payload.cliente_representante_cpf) payload.cliente_representante_cpf = null
     if (!payload.cliente_email_notificacao) payload.cliente_email_notificacao = null
+    // Testemunhas: texto vazio vira NULL nos 6 campos (padrão dos demais campos de texto).
+    for (const campo of [
+      'testemunha_contratante_nome',
+      'testemunha_contratante_cpf',
+      'testemunha_contratante_email',
+      'testemunha_contratada_nome',
+      'testemunha_contratada_cpf',
+      'testemunha_contratada_email',
+    ]) {
+      if (!payload[campo]) payload[campo] = null
+    }
 
     if (contractId) {
       const { error } = await supabase.from('contratos').update(payload).eq('id', contractId)

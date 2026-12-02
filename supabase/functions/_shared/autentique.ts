@@ -3,7 +3,8 @@
 
 export interface AutentiqueSignerInput {
   id?: string
-  action?: 'SIGN' | 'AGREE'
+  /** 'SIGN' = parte que assina, 'AGREE' = acordou, 'SIGN_AS_A_WITNESS' = testemunha. */
+  action?: 'SIGN' | 'AGREE' | 'SIGN_AS_A_WITNESS'
   name?: string
   email?: string
   docs?: { number: string }[]
