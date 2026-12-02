@@ -66,29 +66,43 @@ export function SignatariosSectionFields({
             quando o primeiro signatário é adicionado.
           </p>
         )}
-        <div className="flex gap-2 items-end">
-          <div className="flex-1 space-y-1">
+        <div className="flex flex-wrap gap-2 items-end">
+          <div className="flex-1 min-w-[220px] space-y-1">
             <Label className="text-xs">Perfil</Label>
             <ClienteCombobox
               clientes={clientes}
               value={novoSig.profile_id}
               onSelect={(c) => {
-                // Preenche o perfil escolhido e os dados que faltarem: o CPF
-                // (documento do cadastro) vai junto quando o campo estiver
-                // vazio. "Cliente não cadastrado" limpa o perfil e volta à
-                // digitação manual. O papel (Contratante/Contratado/testemunha)
-                // segue escolhido no campo ao lado.
+                // Preenche o perfil escolhido e o CPF/CNPJ do cadastro (o que o
+                // usuário digitou manualmente prevalece sobre o cadastro).
+                // "Cliente não cadastrado" limpa o perfil e volta à digitação
+                // manual. O papel (Contratante/Contratado/testemunha) segue
+                // escolhido no campo ao lado.
                 setNovoSig({
                   ...novoSig,
                   profile_id: c?.id ?? '',
-                  cpf: novoSig.cpf || c?.cnpj || '',
+                  cpf: (novoSig.cpf || c?.cnpj || '').trim(),
                 })
               }}
               ariaLabel="Buscar e selecionar o perfil do signatário"
               placeholder="Selecione o perfil"
             />
           </div>
-          <div className="w-48 space-y-1">
+          <div className="w-44 space-y-1">
+            <Label className="text-xs" htmlFor="signatario-cpf">
+              CPF/CNPJ
+            </Label>
+            <Input
+              id="signatario-cpf"
+              inputMode="numeric"
+              placeholder="000.000.000-00"
+              autoComplete="off"
+              className="h-9"
+              value={novoSig.cpf || ''}
+              onChange={(e) => setNovoSig({ ...novoSig, cpf: maskDocument(e.target.value) })}
+            />
+          </div>
+          <div className="w-44 space-y-1">
             <Label className="text-xs">Papel</Label>
             <Select value={novoSig.role} onValueChange={(v) => setNovoSig({ ...novoSig, role: v })}>
               <SelectTrigger>

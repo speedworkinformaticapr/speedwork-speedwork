@@ -643,6 +643,7 @@ export default function AdminContratoForm() {
         <TabsContent value="contrato" className="space-y-4 bg-card p-4 md:p-6 border rounded-xl">
           <ModeloContratoSeletor
             temConteudo={!!content.trim()}
+            contractId={contractId}
             onCarregar={(html) => {
               // Já vem em seções marcadas (corpo + um anexo por guia): aplica direto.
               setContent(html)

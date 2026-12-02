@@ -33,12 +33,12 @@ type AditivoRow = {
   status: string | null
 }
 
-/** Status que contam como aditivo VIGENTE para montar o documento: assinado
- * (fechado, vale) ou em coleta de assinaturas (enviado). Rascunho/Cancelado
- * ficam de fora — comparação case-insensitive como no AddendumsV2. */
+/** Status que contam como aditivo VIGENTE para montar o documento: RASCUNHO
+ * (em elaboração), ASSINATURAS (em coleta) e ASSINADO (fechado, vale). Só
+ * CANCELADO fica de fora — comparação case-insensitive como no AddendumsV2. */
 export function aditivoVigente(status: string | null | undefined): boolean {
   const s = (status || '').trim().toUpperCase()
-  return s === 'ASSINADO' || s === 'ASSINATURAS'
+  return s === 'ASSINADO' || s === 'ASSINATURAS' || s === 'RASCUNHO'
 }
 
 export function ModeloContratoSeletor({
@@ -108,13 +108,6 @@ export function ModeloContratoSeletor({
       )
     })
     const vigentes = ((aditivos.data ?? []) as AditivoRow[]).filter((a) => aditivoVigente(a.status))
-    if (vigentes.length === 0 && contractId) {
-      const todos = ((aditivos.data ?? []) as AditivoRow[]).length
-      if (todos > 0) {
-        // Há aditivos, mas nenhum vigente (todos rascunho/cancelados): segue só
-        // corpo + anexos, sem seção vazia.
-      }
-    }
     vigentes.forEach((a) => {
       const numero = a.additive_number ?? 0
       const descricao = (a.title || a.description || '').trim()
