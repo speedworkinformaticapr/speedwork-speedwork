@@ -55,6 +55,13 @@ export function montarContractDocData(opts: {
   dataInicio?: string | null
   dataFim?: string | null
   reajusteDate?: string | null
+  /** Testemunhas escolhidas no contrato (guia Cliente e Signatários). */
+  testemunhaContratanteNome?: string | null
+  testemunhaContratanteCpf?: string | null
+  testemunhaContratanteEmail?: string | null
+  testemunhaContratadaNome?: string | null
+  testemunhaContratadaCpf?: string | null
+  testemunhaContratadaEmail?: string | null
   plano: PlanLimits | null
 }): ContractDocData {
   const { cliente, plano } = opts
@@ -73,6 +80,12 @@ export function montarContractDocData(opts: {
     data_inicio: opts.dataInicio || null,
     data_fim: opts.dataFim || null,
     reajuste_date: opts.reajusteDate || plano?.reajuste_index || null,
+    testemunha_contratante_nome: opts.testemunhaContratanteNome || null,
+    testemunha_contratante_cpf: opts.testemunhaContratanteCpf || null,
+    testemunha_contratante_email: opts.testemunhaContratanteEmail || null,
+    testemunha_contratada_nome: opts.testemunhaContratadaNome || null,
+    testemunha_contratada_cpf: opts.testemunhaContratadaCpf || null,
+    testemunha_contratada_email: opts.testemunhaContratadaEmail || null,
     plano,
   }
 }

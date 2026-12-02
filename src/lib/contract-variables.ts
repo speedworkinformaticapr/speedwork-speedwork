@@ -112,6 +112,44 @@ export const CONTRACT_VARIABLES: ContractVariable[] = [
     descricao: 'E-mail de notificação (cláusula 18.6)',
     exemplo: 'notificacoes@cliente.com.br',
   },
+  // Testemunhas (contratos.testemunha_* — guia Cliente e Signatários;
+  // sem escolha, o gerador usa as testemunhas padrão da Speedwork)
+  {
+    chave: 'testemunha_contratante_nome',
+    grupo: 'Testemunhas',
+    descricao: 'Testemunha da CONTRATANTE — nome',
+    exemplo: 'Maria de Souza',
+  },
+  {
+    chave: 'testemunha_contratante_cpf',
+    grupo: 'Testemunhas',
+    descricao: 'Testemunha da CONTRATANTE — CPF',
+    exemplo: '000.000.000-00',
+  },
+  {
+    chave: 'testemunha_contratante_email',
+    grupo: 'Testemunhas',
+    descricao: 'Testemunha da CONTRATANTE — e-mail (assinatura Autentique)',
+    exemplo: 'maria@cliente.com.br',
+  },
+  {
+    chave: 'testemunha_contratada_nome',
+    grupo: 'Testemunhas',
+    descricao: 'Testemunha da CONTRATADA — nome',
+    exemplo: 'João dos Santos',
+  },
+  {
+    chave: 'testemunha_contratada_cpf',
+    grupo: 'Testemunhas',
+    descricao: 'Testemunha da CONTRATADA — CPF',
+    exemplo: '000.000.000-00',
+  },
+  {
+    chave: 'testemunha_contratada_email',
+    grupo: 'Testemunhas',
+    descricao: 'Testemunha da CONTRATADA — e-mail (assinatura Autentique)',
+    exemplo: 'joao@speedwork.com.br',
+  },
   // CONTRATADA (Speedwork — dados fixos)
   {
     chave: 'contratada_razao',

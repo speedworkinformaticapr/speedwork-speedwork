@@ -13,7 +13,14 @@ import { CONTRACT_VARIABLES, variaveisUsadas, placeholder } from '@/lib/contract
 import type { ContractVariable } from '@/lib/contract-variables'
 
 /** Grupos do catálogo que fazem sentido no termo do aditivo. */
-const GRUPOS_ADITIVO = ['Aditivo', 'Contrato', 'CONTRATANTE', 'CONTRATADA', 'Plano e limites']
+const GRUPOS_ADITIVO = [
+  'Aditivo',
+  'Contrato',
+  'CONTRATANTE',
+  'CONTRATADA',
+  'Testemunhas',
+  'Plano e limites',
+]
 
 export interface TermoAditivoVariaveisProps {
   /** Conteúdo (HTML) do termo no editor — para marcar variáveis em uso. */

@@ -267,6 +267,12 @@ export default function AdminContratoForm() {
         duracaoCiclo: form.duracao_ciclo,
         dataInicio: form.data_inicio,
         dataFim: form.data_fim,
+        testemunhaContratanteNome: form.testemunha_contratante_nome,
+        testemunhaContratanteCpf: form.testemunha_contratante_cpf,
+        testemunhaContratanteEmail: form.testemunha_contratante_email,
+        testemunhaContratadaNome: form.testemunha_contratada_nome,
+        testemunhaContratadaCpf: form.testemunha_contratada_cpf,
+        testemunhaContratadaEmail: form.testemunha_contratada_email,
         plano,
       })
       return contratoV6TextoDoModelo(data)

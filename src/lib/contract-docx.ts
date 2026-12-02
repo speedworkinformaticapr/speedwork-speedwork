@@ -332,6 +332,39 @@ export function fillPlaceholders(texto: string, data: ContractDocData, negrito =
     valor_modulo_pcp: wrap(
       d(moeda(data.valores_modulo?.pcp), '[preencher: valor do módulo Gestão do PCP]'),
     ),
+    // Testemunhas (contratos.testemunha_*; sem escolha, padrão Speedwork)
+    testemunha_contratante_nome: wrap(
+      d(
+        data.testemunha_contratante_nome?.trim(),
+        CONTRATADA.testemunhas[0]?.nome || '[testemunha da CONTRATANTE]',
+      ),
+    ),
+    testemunha_contratante_cpf: wrap(
+      d(
+        data.testemunha_contratante_cpf?.trim(),
+        CONTRATADA.testemunhas[0]?.cpf || '[CPF da testemunha]',
+      ),
+    ),
+    testemunha_contratante_email: wrap(
+      d(data.testemunha_contratante_email?.trim(), '[e-mail da testemunha]'),
+    ),
+    testemunha_contratada_nome: wrap(
+      d(
+        data.testemunha_contratada_nome?.trim(),
+        CONTRATADA.testemunhas[1]?.nome ||
+          CONTRATADA.testemunhas[0]?.nome ||
+          '[testemunha da CONTRATADA]',
+      ),
+    ),
+    testemunha_contratada_cpf: wrap(
+      d(
+        data.testemunha_contratada_cpf?.trim(),
+        CONTRATADA.testemunhas[1]?.cpf || CONTRATADA.testemunhas[0]?.cpf || '[CPF da testemunha]',
+      ),
+    ),
+    testemunha_contratada_email: wrap(
+      d(data.testemunha_contratada_email?.trim(), '[e-mail da testemunha]'),
+    ),
     // Datas e bloco de assinaturas
     numero_contrato: d(data.numero_contrato, '[número do contrato]'),
     data_inicio: DATA_BR(data.data_inicio),
