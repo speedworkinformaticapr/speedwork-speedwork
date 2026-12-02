@@ -104,12 +104,7 @@ export const DEFAULT_MENU_CONFIG: MenuConfig[] = [
       { id: 'ecommerce-orders', label: 'Pedidos', url: '/admin/ecommerce/orders' },
     ],
   },
-  {
-    id: 'esportes',
-    label: 'Esportes',
-    icon: 'Trophy',
-    submenus: [{ id: 'athletes', label: 'Atletas', url: '/admin/sports/athletes' }],
-  },
+
   {
     id: 'configuracoes',
     label: 'Configurações',

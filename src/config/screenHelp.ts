@@ -449,28 +449,6 @@ export const SCREEN_HELP: Record<string, ScreenHelp> = {
     ],
     tips: ['As imagens vêm da biblioteca de Mídia — envie primeiro por lá.'],
   },
-  '/admin/sports/athletes': {
-    title: 'Atletas',
-    description: 'Cadastro central de atletas: dados, avaliações físicas, atributos e histórico.',
-    actions: [
-      'Cadastrar e editar atletas.',
-      'Registrar avaliações e atributos (características esportivas).',
-      'Acompanhar o histórico e o scouting de cada atleta.',
-    ],
-    tips: ['O perfil público do atleta é alimentado por este cadastro.'],
-    tour: [
-      {
-        element: 'main h1',
-        title: 'Atletas',
-        text: 'Cadastro central de atletas da plataforma.',
-      },
-      {
-        element: 'main table',
-        title: 'Lista de Atletas',
-        text: 'Cada linha traz o atleta e as ações de edição e avaliação.',
-      },
-    ],
-  },
   '/admin/feedback/dashboard': {
     title: 'Feedback de Clientes',
     description: 'Dashboard de satisfação: avaliações, comentários e NPS dos clientes.',
