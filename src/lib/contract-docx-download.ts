@@ -31,6 +31,15 @@ export async function downloadContractCompletoDocx(
   testemunhas?: TestemunhaDoc[],
 ): Promise<void> {
   await downloadValidatedDocx(`/documentos/${filename}`, filename, () =>
-    buildContractDocxBlob(titulo, htmlCompleto, true, testemunhas),
+    buildContractDocxBlob(titulo, marcarPaginaNovaPorParte(htmlCompleto), true, testemunhas),
   )
+}
+
+/** Garante CADA PARTE em página própria no .docx: as seções do documento
+ * completo chegam como <section class="secao-pagina"> (contrato-completo.ts),
+ * mas htmlToParagraphs só quebra página para data-page-break, seções
+ * "anexo:N" e h2 "ANEXO …" — injeta o marcador antes de cada seção, cobrindo
+ * também os termos aditivos ("Termo Aditivo N"). */
+function marcarPaginaNovaPorParte(html: string): string {
+  return html.replace(/<section class="secao-pagina">/g, '<div data-page-break="1"></div>$&')
 }
