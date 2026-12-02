@@ -6,6 +6,7 @@
 import { supabase } from '@/lib/supabase/client'
 import { contractConteudoParaHtml } from './contract-print'
 import { CONTRATADA } from './contract-speedwork'
+import { rotuloTestemunha, testemunhasDoDocumento, type Testemunha } from './contract-testemunhas'
 
 /** Template V6 da Speedwork: os anexos do modelo moram em contract_annexes. */
 export const TEMPLATE_V6_ID = 'b0c000b7-6650-43ac-b8ed-6c314af2629c'
@@ -88,14 +89,16 @@ function linhaAssinatura(nome: string, cpf?: string | null): string {
 export function blocoAssinaturasHtml(opts: {
   contratante?: string | null
   contratanteCpf?: string | null
+  testemunhaContratante?: Testemunha | null
+  testemunhaContratada?: Testemunha | null
 }): string {
   const linhas: string[] = []
   if (opts.contratante) {
     linhas.push(linhaAssinatura(opts.contratante, opts.contratanteCpf))
   }
   linhas.push(linhaAssinatura(CONTRATADA.representante, CONTRATADA.cpf))
-  for (const t of CONTRATADA.testemunhas) {
-    linhas.push(linhaAssinatura(t.nome, t.cpf))
+  for (const t of testemunhasDoDocumento(opts.testemunhaContratante, opts.testemunhaContratada)) {
+    linhas.push(linhaAssinatura(rotuloTestemunha(t), t.cpf))
   }
   return linhas.join('\n')
 }

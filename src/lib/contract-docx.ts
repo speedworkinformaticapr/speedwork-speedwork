@@ -757,7 +757,17 @@ export function htmlToParagraphs(html: string): Paragraph[] {
 // Documento
 // ─────────────────────────────────────────────────────────────────────────────
 
-function rodapeAssinaturasParagrafos(): Paragraph[] {
+/**
+ * Testemunha exibida no rodapé: identificada pelo e-mail usado na Autentique
+ * (fallback: nome). Sem testemunha escolhida, usa as padrões da Speedwork.
+ */
+export interface TestemunhaDoc {
+  nome?: string | null
+  cpf?: string | null
+  email?: string | null
+}
+
+function rodapeAssinaturasParagrafos(testemunhas?: TestemunhaDoc[]): Paragraph[] {
   const linha = '______________________________________'
   const textos: [string, boolean][] = [
     ['Local e data: Campo Largo, ____ de ____________________ de 20____.', false],
@@ -771,12 +781,14 @@ function rodapeAssinaturasParagrafos(): Paragraph[] {
     [`CPF: ${CONTRATADA.cpf}`, false],
     ['', false],
     ['TESTEMUNHAS', true],
-    ...CONTRATADA.testemunhas.flatMap((t): [string, boolean][] => [
-      [linha, false],
-      [t.nome, false],
-      [`CPF: ${t.cpf}`, false],
-      ['', false],
-    ]),
+    ...(testemunhas && testemunhas.length > 0 ? testemunhas : CONTRATADA.testemunhas).flatMap(
+      (t): [string, boolean][] => [
+        [linha, false],
+        [t.email || t.nome || '', false],
+        [`CPF: ${t.cpf || ''}`, false],
+        ['', false],
+      ],
+    ),
   ]
   return textos.map(([texto, bold]) =>
     paragrafoComRuns([run(texto, { bold })], { after: texto ? ESPACO_APOS_ITEM : 40 }),
@@ -791,6 +803,7 @@ export async function buildContractDocxBlob(
   titulo: string,
   conteudo: string,
   rodapeAssinaturas = true,
+  testemunhas?: TestemunhaDoc[],
 ): Promise<Blob> {
   const temTag = /<[a-z][\s\S]*>/i.test(conteudo)
   const html = temTag ? conteudo : contractTextoParaHtml(conteudo)
@@ -798,7 +811,7 @@ export async function buildContractDocxBlob(
   const children: Paragraph[] = [
     h1(titulo) as Paragraph,
     ...htmlToParagraphs(html),
-    ...(rodapeAssinaturas ? rodapeAssinaturasParagrafos() : []),
+    ...(rodapeAssinaturas ? rodapeAssinaturasParagrafos(testemunhas) : []),
   ]
 
   const branding = await carregarContractBranding()

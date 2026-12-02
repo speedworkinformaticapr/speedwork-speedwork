@@ -6,6 +6,7 @@
 // (src/lib/contract-cancelamento.ts).
 import { DATA_BR, type ContractDocData } from './contract-docx'
 import { CONTRATADA } from './contract-speedwork'
+import { rotuloTestemunha, testemunhasDoDocumento, type Testemunha } from './contract-testemunhas'
 
 /** Título do termo aditivo conforme o tipo, com o número sequencial por
  * contrato quando informado (ex.: "TERMO ADITIVO Nº 1"). */
@@ -40,16 +41,21 @@ export function gerarTermoAditivoHtml(data: ContractDocData, tipo: string, adica
 <p>${data.local_data || 'Campo Largo'}, ${DATA_BR(data.data_inicio)}.</p>
 <p>______________________________________<br/>${data.cliente_representante || '[representante da CONTRATANTE]'}${data.cliente_representante_cpf ? ` — CPF: ${data.cliente_representante_cpf}` : ''}</p>
 <p>______________________________________<br/>${CONTRATADA.representante} — CPF: ${CONTRATADA.cpf}</p>
-${blocoTestemunhasHtml()}
+${blocoTestemunhasHtml(data)}
 `.trim()
 }
 
-/** Bloco de TESTEMUNHAS do termo aditivo: as duas testemunhas padrão da
- * Speedwork (nome/CPF), no mesmo formato do bloco de assinaturas do corpo do
- * contrato (blocoAssinaturasTexto / rodapeAssinaturasParagrafos). */
-function blocoTestemunhasHtml(): string {
-  const testemunhas = CONTRATADA.testemunhas
-    .map((t) => `<p>______________________________________<br/>${t.nome} — CPF: ${t.cpf}</p>`)
+/** Bloco de TESTEMUNHAS do termo aditivo: as duas testemunhas do contrato (pelo
+ * e-mail da assinatura, ou nome) ou, sem escolha, as padrão da Speedwork. */
+function blocoTestemunhasHtml(data: ContractDocData): string {
+  const testemunhas = testemunhasDoDocumento(
+    data.testemunha_contratante,
+    data.testemunha_contratada,
+  )
+    .map(
+      (t: Testemunha) =>
+        `<p>______________________________________<br/>${rotuloTestemunha(t)}${t.cpf ? ` — CPF: ${t.cpf}` : ''}</p>`,
+    )
     .join('\n')
   return `<p><strong>TESTEMUNHAS:</strong></p>\n${testemunhas}`
 }
