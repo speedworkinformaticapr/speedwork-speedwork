@@ -1,11 +1,12 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
-import { createClient } from 'jsr:@supabase/supabase-js@2'
+import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
 import {
   autentiqueGraphQL,
   extractEventId,
   isDocumentFinished,
   SIGNATURE_SIGNED_TYPES,
+  SIGNATURE_VIEWED_TYPES,
 } from '../_shared/autentique.ts'
 import {
   gerarMensalidadesContrato,
@@ -77,26 +78,43 @@ Deno.serve(async (req) => {
       null
     let contractId: string | null = null
     let documentType = 'contrato'
+    let additiveId: string | null = null
     let documentName: string | null = null
     if (docPublicId) {
+      // Primeiro sem contract_additive_id (documento do CONTRATO); depois com
+      // (documento do ADITIVO); por fim, termos de cancelamento.
       const { data: signer } = await supabaseAdmin
         .from('contract_signers')
         .select('contract_id')
         .eq('autentique_public_id', String(docPublicId))
+        .is('contract_additive_id', null)
         .limit(1)
         .maybeSingle()
       if (signer) {
         contractId = signer.contract_id || null
       } else {
-        const { data: cancelDoc } = await supabaseAdmin
-          .from('contract_cancel_documents')
-          .select('contract_id, document_type')
+        const { data: additiveSigner } = await supabaseAdmin
+          .from('contract_signers')
+          .select('contract_id, contract_additive_id')
           .eq('autentique_public_id', String(docPublicId))
+          .not('contract_additive_id', 'is', null)
           .limit(1)
           .maybeSingle()
-        if (cancelDoc) {
-          contractId = cancelDoc.contract_id
-          documentType = cancelDoc.document_type
+        if (additiveSigner) {
+          contractId = additiveSigner.contract_id || null
+          documentType = 'aditivo'
+          additiveId = additiveSigner.contract_additive_id
+        } else {
+          const { data: cancelDoc } = await supabaseAdmin
+            .from('contract_cancel_documents')
+            .select('contract_id, document_type')
+            .eq('autentique_public_id', String(docPublicId))
+            .limit(1)
+            .maybeSingle()
+          if (cancelDoc) {
+            contractId = cancelDoc.contract_id
+            documentType = cancelDoc.document_type
+          }
         }
       }
       documentName =
@@ -123,6 +141,23 @@ Deno.serve(async (req) => {
 
     if (!docPublicId) return json(200, { ok: true, ignored: 'sem document.publicId' })
 
+    const apiKey = Deno.env.get('AUTENTIQUE_API_KEY')
+
+    // 4b) Visualização do documento pelo signatário: viewed_at no signatário
+    //     do aditivo (o fluxo dos contratos não trata visualização).
+    if (SIGNATURE_VIEWED_TYPES.includes(eventType)) {
+      if (documentType === 'aditivo') {
+        const { error: vErr } = await supabaseAdmin
+          .from('contract_signers')
+          .update({ viewed_at: new Date(), status: 'Visualizado' })
+          .eq('autentique_public_id', String(docPublicId))
+          .not('contract_additive_id', 'is', null)
+          .is('viewed_at', null)
+        if (vErr) console.error('autentique-webhook aditivo viewed:', vErr.message)
+      }
+      return json(200, { ok: true, handled: 'visualização registrada' })
+    }
+
     // 5) Assinatura individual: marca o signatário (somente no documento do contrato)
     if (SIGNATURE_SIGNED_TYPES.includes(eventType)) {
       const signPublicId =
@@ -130,6 +165,25 @@ Deno.serve(async (req) => {
         payload?.signature?.public_id ||
         payload?.signature_id ||
         null
+      if (documentType === 'aditivo') {
+        // Signatário do aditivo: viewed_at já foi marcado no evento de
+        // visualização; aqui atualiza status + signed_at e conclui o aditivo
+        // quando todos assinaram.
+        const signPublicId =
+          payload?.signature?.publicId ||
+          payload?.signature?.public_id ||
+          payload?.signature_id ||
+          null
+        const patch: Record<string, unknown> = { status: 'Assinado', signed_at: new Date() }
+        let query = supabaseAdmin.from('contract_signers').update(patch)
+        query = signPublicId
+          ? query.eq('autentique_signature_id', String(signPublicId))
+          : query.eq('autentique_public_id', String(docPublicId))
+        const { error: upErr } = await query
+        if (upErr) console.error('autentique-webhook aditivo signers:', upErr.message)
+        await concluirAditivoSePronto(supabaseAdmin, additiveId, apiKey, String(docPublicId))
+        return json(200, { ok: true, handled: 'assinatura registrada (aditivo)' })
+      }
       if (documentType !== 'contrato') {
         // Termo de cancelamento/responsabilidade: apenas atualiza o status local.
         await supabaseAdmin
@@ -152,6 +206,11 @@ Deno.serve(async (req) => {
     //    fluxo ASSINADO → mensalidades → FINANCEIRO; nos termos, marca concluído.
     if (isDocumentFinished(eventType)) {
       if (!contractId) return json(200, { ok: true, ignored: 'contrato não localizado' })
+
+      if (documentType === 'aditivo') {
+        await concluirAditivoSePronto(supabaseAdmin, additiveId, apiKey, String(docPublicId))
+        return json(200, { ok: true, handled: 'DOCUMENT_FINISHED (aditivo)' })
+      }
 
       if (documentType !== 'contrato') {
         const { error: termErr } = await supabaseAdmin
@@ -242,6 +301,57 @@ function json(status: number, body: unknown): Response {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   })
+}
+
+/** Conclui o aditivo quando TODOS os signatários assinaram: baixa e arquiva o
+ *  PDF final no bucket 'contratos' e grava signed_pdf_url + signed_at.
+ *  Chamar nos eventos de assinatura e de conclusão — é idempotente. */
+async function concluirAditivoSePronto(
+  supabaseAdmin: SupabaseClient,
+  additiveId: string | null,
+  apiKey: string | undefined,
+  docPublicId: string,
+): Promise<void> {
+  if (!additiveId) return
+  const { data: restantes, error: rErr } = await supabaseAdmin
+    .from('contract_signers')
+    .select('id', { count: 'exact', head: true })
+    .eq('contract_additive_id', additiveId)
+    .neq('status', 'Assinado')
+  if (rErr) {
+    console.error('autentique-webhook aditivo contagem:', rErr.message)
+    return
+  }
+  if ((restantes as unknown as number | null) ?? 0 > 0) {
+    console.log(`autentique-webhook: aditivo ${additiveId} ainda tem assinaturas pendentes`)
+    return
+  }
+
+  const pdfUrl = apiKey ? await downloadFinishedPdf(apiKey, docPublicId) : null
+  let signedPath: string | null = null
+  if (pdfUrl) {
+    const res = await fetch(pdfUrl)
+    if (res.ok) {
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      signedPath = `assinados/aditivo-${additiveId}-${Date.now()}.pdf`
+      const { error: upErr } = await supabaseAdmin.storage
+        .from('contratos')
+        .upload(signedPath, bytes, { contentType: 'application/pdf', upsert: false })
+      if (upErr) {
+        console.error('autentique-webhook aditivo upload:', upErr.message)
+        signedPath = null
+      }
+    } else {
+      console.error(`autentique-webhook: falha ao baixar PDF do aditivo (${res.status})`)
+    }
+  }
+
+  const { error: aErr } = await supabaseAdmin
+    .from('contract_additives')
+    .update({ status: 'Assinado', signed_at: new Date(), signed_pdf_url: signedPath })
+    .eq('id', additiveId)
+  if (aErr) console.error('autentique-webhook aditivo conclusão:', aErr.message)
+  else console.log(`autentique-webhook: aditivo ${additiveId} Assinado (PDF ${signedPath})`)
 }
 
 /** URL do PDF assinado (Autentique expõe em document.pdf / signatures[].link.pdf). */

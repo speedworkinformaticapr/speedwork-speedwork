@@ -1,12 +1,5 @@
 {
   "_versions": {
-    "autentique-create-document": 4,
-    "generate-ai-text": 4,
-    "cron-billing-reminders": 3,
-    "process-registration-payment": 4,
-    "cron-billing-trigger": 87,
-    "enviar_whatsapp": 6,
-    "translate-text": 2,
     "send-email": 16,
     "process-stripe-payment": 5,
     "sync-google-reviews": 3,
@@ -20,13 +13,20 @@
     "admin-update-password": 83,
     "stripe-webhook": 3,
     "create-asaas-charge": 4,
-    "autentique-webhook": 4,
+    "autentique-webhook": 5,
     "calculate-athlete-statistics": 2,
     "sync-google-ads": 86,
     "generate-affiliation-billing": 2,
     "registration-payment-webhook": 3,
     "verify-recaptcha": 3,
     "request-password-reset": 3,
-    "webhook-asaas": 4
+    "webhook-asaas": 4,
+    "autentique-create-document": 5,
+    "generate-ai-text": 4,
+    "cron-billing-reminders": 3,
+    "process-registration-payment": 4,
+    "cron-billing-trigger": 87,
+    "enviar_whatsapp": 6,
+    "translate-text": 2
   }
 }

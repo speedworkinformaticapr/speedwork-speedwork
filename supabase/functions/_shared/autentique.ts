@@ -80,8 +80,11 @@ export function extractEventId(payload: any): string | null {
   return payload?.event_id || payload?.eventId || payload?.id || payload?.webhook?.id || null
 }
 
-/** Tipos de evento que nos interessam: cada assinatura e a finalização. */
+/** Tipos de evento que nos interessam: cada assinatura, cada visualização e a finalização. */
 export const SIGNATURE_SIGNED_TYPES = ['SIGNATURE_SIGNED', 'DOCUMENT_SIGNED', 'SIGN_SIGNED']
+
+/** Visualização do documento pelo signatário (viewed_at no aditivo). */
+export const SIGNATURE_VIEWED_TYPES = ['SIGNATURE_VIEWED', 'DOCUMENT_VIEWED', 'SIGN_VIEWED']
 
 export function isDocumentFinished(eventType: string): boolean {
   return eventType === 'DOCUMENT_FINISHED'

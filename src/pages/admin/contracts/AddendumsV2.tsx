@@ -6,7 +6,7 @@
 // guias de anexos). O gravado é o conteúdo INTEGRAL do termo; edição de
 // aditivo existente faz UPDATE (nunca duplica linha).
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Download, FileText, Plus } from 'lucide-react'
+import { Download, FileText, PenLine, Plus } from 'lucide-react'
 import { supabase } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -49,6 +49,7 @@ import {
   type ContractDocData,
 } from '@/lib/contract-docx'
 import { gerarTermoAditivoHtml } from '@/lib/contract-aditivo-termo'
+import { criarDocumentoAutentique } from '@/services/autentique'
 
 import { fetchPlanCatalog, planMonthlyValue, type PlanCatalogRow } from '@/services/plan-catalog'
 
@@ -130,6 +131,8 @@ export default function AddendumsV2() {
   const [aditivoEditando, setAditivoEditando] = useState<AditivoRow | null>(null)
   const [conteudoEditado, setConteudoEditado] = useState<string | null>(null)
   const [confirmDescartar, setConfirmDescartar] = useState(false)
+  /** Id do aditivo com assinatura em andamento (desabilita o botão dele). */
+  const [assinandoId, setAssinandoId] = useState<string | null>(null)
 
   // formulário
   const [contratoId, setContratoId] = useState('')
@@ -331,6 +334,31 @@ export default function AddendumsV2() {
     setDialogOpen(true)
   }
 
+  /** Fluxo "Solicitar assinatura" (mesmo padrão dos contratos): cria o
+   *  documento na Autentique via edge function autenticada com JWT
+   *  (só admin/master — a tela já bloqueia os demais papéis) e registra os
+   *  signatários com status Pendente. */
+  const solicitarAssinatura = async (a: AditivoRow) => {
+    setAssinandoId(a.id)
+    try {
+      await criarDocumentoAutentique(a.contract_id, 'aditivo', a.content || '', a.id)
+      toast({
+        title: 'Assinatura solicitada!',
+        description: 'Os signatários receberam o link da Autentique por e-mail.',
+      })
+      await carregar()
+    } catch (e: any) {
+      console.error('Erro ao solicitar assinatura do aditivo:', e)
+      toast({
+        title: 'Erro ao solicitar assinatura',
+        description: e?.message || 'Tente novamente em instantes.',
+        variant: 'destructive',
+      })
+    } finally {
+      setAssinandoId(null)
+    }
+  }
+
   const downloadAditivo = async (titulo: string, content: string, nomeArquivo: string) => {
     try {
       const blob = await buildContractDocxBlob(titulo, content, false)
@@ -449,6 +477,26 @@ export default function AddendumsV2() {
                               }
                             >
                               <Download className="w-4 h-4 mr-1" /> .docx
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={
+                                assinandoId === a.id ||
+                                ['Assinaturas', 'ASSINATURAS', 'Assinado'].includes(
+                                  a.status || 'Rascunho',
+                                )
+                              }
+                              aria-label={`Solicitar assinatura do aditivo ${a.title || ''}`}
+                              title="Solicitar assinatura (Autentique)"
+                              onClick={() => solicitarAssinatura(a)}
+                            >
+                              {assinandoId === a.id ? (
+                                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-current" />
+                              ) : (
+                                <PenLine className="w-4 h-4 mr-1" />
+                              )}
+                              Solicitar assinatura
                             </Button>
                             <Button
                               variant="ghost"

@@ -61,15 +61,23 @@ Deno.serve(async (req) => {
       )
     }
 
-    const { contract_id, document_type = 'contrato', content } = await req.json()
+    const { contract_id, document_type = 'contrato', content, additive_id } = await req.json()
     if (!contract_id) {
       return new Response(JSON.stringify({ error: 'contract_id é obrigatório' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
     }
-    if (!['contrato', 'cancelamento', 'termo_responsabilidade'].includes(document_type)) {
+    if (
+      !['contrato', 'cancelamento', 'termo_responsabilidade', 'aditivo'].includes(document_type)
+    ) {
       return new Response(JSON.stringify({ error: 'document_type inválido' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+    if (document_type === 'aditivo' && !additive_id) {
+      return new Response(JSON.stringify({ error: 'additive_id é obrigatório para aditivo' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
@@ -88,7 +96,33 @@ Deno.serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     )
 
-    // Contrato + cliente (CONTRATANTE)
+    // Contrato + cliente (CONTRATANTE). No aditivo, o termo gravado vem de
+    // contract_additives e o signatário CONTRATANTE é o cliente do contrato.
+    let aditivo: any = null
+    if (document_type === 'aditivo') {
+      const { data: aditivoRow, error: aditivoError } = await supabase
+        .from('contract_additives')
+        .select('id, contract_id, title, additive_number, content, status')
+        .eq('id', additive_id)
+        .single()
+      if (aditivoError || !aditivoRow) {
+        return new Response(JSON.stringify({ error: 'Aditivo não encontrado' }), {
+          status: 404,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+      if (aditivoRow.contract_id !== contract_id) {
+        return new Response(
+          JSON.stringify({ error: 'Aditivo não pertence ao contrato informado' }),
+          {
+            status: 400,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          },
+        )
+      }
+      aditivo = aditivoRow
+    }
+
     const { data: contrato, error: contratoError } = await supabase
       .from('contratos')
       .select('id, numero_contrato, cliente_id, profiles:cliente_id(name, email, cpf_cnpj)')
@@ -123,7 +157,9 @@ Deno.serve(async (req) => {
         ? `Contrato ${contrato.numero_contrato}`
         : document_type === 'cancelamento'
           ? `Termo de Cancelamento — ${contrato.numero_contrato}`
-          : `Termo de Responsabilidade — ${contrato.numero_contrato}`)
+          : document_type === 'aditivo'
+            ? `Termo Aditivo Nº ${aditivo?.additive_number || ''} — ${contrato.numero_contrato}`
+            : `Termo de Responsabilidade — ${contrato.numero_contrato}`)
 
     const contractUrl = `${Deno.env.get('SUPABASE_URL')}/rest/v1/contratos?id=eq.${contract_id}`
 
@@ -140,13 +176,20 @@ Deno.serve(async (req) => {
       return { action: 'SIGN' as const, name: nome, email }
     }
 
-    // Signatários do contrato: a fonte é a guia Signatários (contract_signers,
+    // Signatários: no aditivo, as linhas de contract_signers com
+    // contract_additive_id = aditivo (criadas nesta chamada quando ainda não
+    // existem). Nos contratos, a fonte é a guia Signatários (contract_signers,
     // com profiles). Fallback (legado): CONTRATADA de system_data + CONTRATANTE.
-    const { data: dbSigners } = await supabase
+    let signersQuery = supabase
       .from('contract_signers')
       .select('id, order_index, profiles(name, email, cpf_cnpj)')
       .eq('contract_id', contract_id)
-      .order('order_index')
+    if (document_type === 'aditivo') {
+      signersQuery = signersQuery.eq('contract_additive_id', additive_id)
+    } else {
+      signersQuery = signersQuery.is('contract_additive_id', null)
+    }
+    const { data: dbSigners } = await signersQuery.order('order_index')
 
     const signers: AutentiqueSignerInput[] = []
     if ((dbSigners || []).length > 0) {
@@ -213,15 +256,18 @@ Deno.serve(async (req) => {
 
     // ===== Persistência por tipo de documento =====
     // contrato: contract_signers + autentique_public_id em contratos
+    // aditivo: contract_signers (contract_additive_id) + status no aditivo
     // cancelamento / termo_responsabilidade: contract_cancel_documents (Rodada 2)
     if (document_type === 'contrato') {
       const updates = doc.signatures || []
       // Persiste public_id/signature_id nas linhas de signatários em ordem
-      // (com o perfil, para o envio dos e-mails de assinatura).
+      // (com o perfil, para o envio dos e-mails de assinatura). Somente as
+      // linhas do CONTRATO — as do aditivo têm contract_additive_id.
       const { data: rows } = await supabaseAdmin
         .from('contract_signers')
         .select('id, order_index, profile_id, profiles(name, email)')
         .eq('contract_id', contract_id)
+        .is('contract_additive_id', null)
         .order('order_index')
 
       for (let i = 0; i < (rows || []).length; i++) {
@@ -262,6 +308,82 @@ Deno.serve(async (req) => {
         const link = updates[i]?.link?.shortLink
         if (!link) continue
         const row: any = (rows || [])[i] as any
+        const p = row.profiles || {}
+        const email =
+          p.email || (row.profile_id === (cliente as any)?.id ? (cliente as any)?.email : null)
+        if (!email) continue
+        const { error: sendErr } = await supabaseAdmin.functions.invoke('send-email', {
+          body: {
+            type: 'custom',
+            email,
+            subject: `Assinatura pendente — ${doc.name}`,
+            html: `<p>Olá <strong>${p.name || ''}</strong>,</p><p>Você tem um documento para assinar: <strong>${doc.name}</strong>.</p><p>Acesse o link da Autentique para assinar:</p><p style="text-align:center;margin:24px 0;"><a href="${link}" style="background-color:#4f46e5;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold;">Assinar documento</a></p><p>Se o botão não funcionar, copie e cole este endereço no navegador:<br>${link}</p>`,
+          },
+        })
+        if (sendErr) emailsFalha.push(email)
+      }
+      if (emailsFalha.length) {
+        console.error('autentique-create-document: falha ao enviar e-mails para', emailsFalha)
+      }
+    } else if (document_type === 'aditivo') {
+      const updates = doc.signatures || []
+      // Signatários do aditivo: reusa as linhas já criadas para o aditivo
+      // (reenvio) ou cria a partir do padrão dos contratos — CONTRATADA (1)
+      // → CONTRATANTE (2), status Pendente, viewed_at/signed_at nulos.
+      let rows: any[] = (dbSigners || []) as any[]
+      if (rows.length === 0) {
+        const { data: inserted, error: insErr } = await supabaseAdmin
+          .from('contract_signers')
+          .insert([
+            {
+              contract_id,
+              contract_additive_id: additive_id,
+              profile_id: null,
+              role: 'Contratado',
+              order_index: 0,
+              status: 'Pendente',
+            },
+            {
+              contract_id,
+              contract_additive_id: additive_id,
+              profile_id: (cliente as any)?.id ?? null,
+              role: 'Contratante',
+              order_index: 1,
+              status: 'Pendente',
+            },
+          ])
+          .select('id, order_index, profile_id, profiles(name, email)')
+        if (insErr) throw insErr
+        rows = (inserted || []) as any[]
+      }
+
+      // Links e IDs públicos da Autentique em cada signatário, em ordem.
+      for (let i = 0; i < rows.length; i++) {
+        const sig = updates[i]
+        await supabaseAdmin
+          .from('contract_signers')
+          .update({
+            autentique_public_id: doc.publicId,
+            autentique_signature_id: sig?.publicId || null,
+            signature_url: sig?.link?.shortLink || null,
+          })
+          .eq('id', rows[i].id)
+      }
+
+      // Amarração para o webhook + status do aditivo em assinatura.
+      const { error: adErr } = await supabaseAdmin
+        .from('contract_additives')
+        .update({ status: 'ASSINATURAS' })
+        .eq('id', additive_id)
+      if (adErr) throw adErr
+
+      // E-mails com o link de assinatura para cada signatário (mesmo padrão
+      // dos contratos; falha de envio não desfaz a coleta).
+      const emailsFalha: string[] = []
+      for (let i = 0; i < rows.length; i++) {
+        const link = updates[i]?.link?.shortLink
+        if (!link) continue
+        const row: any = rows[i]
         const p = row.profiles || {}
         const email =
           p.email || (row.profile_id === (cliente as any)?.id ? (cliente as any)?.email : null)

@@ -47,6 +47,12 @@ const TIPOS_DOCUMENTO = [
     field: 'autentique_templates_responsabilidade',
     ordem: 'CONTRATADA → CONTRATANTE',
   },
+  {
+    key: 'aditivo',
+    label: 'Termo Aditivo',
+    field: 'autentique_templates_aditivo',
+    ordem: 'CONTRATADA → CONTRATANTE',
+  },
 ] as const
 
 type TipoKey = (typeof TIPOS_DOCUMENTO)[number]['key']
@@ -62,7 +68,7 @@ const DEFAULT_CONFIG: AssinaturaConfig = {
   autentique_signer_name: '',
   autentique_signer_cpf_cnpj: '',
   autentique_signer_email: '',
-  autentique_templates: { contrato: '', cancelamento: '', responsabilidade: '' },
+  autentique_templates: { contrato: '', cancelamento: '', responsabilidade: '', aditivo: '' },
 }
 
 interface AutentiqueEventRow {
@@ -118,6 +124,7 @@ export default function AdminAssinaturas() {
           contrato: tpl.contrato || '',
           cancelamento: tpl.cancelamento || '',
           responsabilidade: tpl.responsabilidade || '',
+          aditivo: tpl.aditivo || '',
         },
       })
 
