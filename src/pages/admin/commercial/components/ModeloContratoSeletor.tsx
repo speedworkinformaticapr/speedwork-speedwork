@@ -23,6 +23,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { contractTextoParaHtml } from '@/lib/contract-docx'
 import { secaoMarcada, tituloAbaAnexo } from '@/lib/contract-annex-sections'
 
@@ -59,6 +69,9 @@ export function ModeloContratoSeletor({
   const [modelos, setModelos] = useState<Modelo[]>([])
   const [modeloId, setModeloId] = useState('')
   const [carregando, setCarregando] = useState(false)
+  // Modelo escolhido com contrato já preenchido: fica aguardando a confirmação
+  // do diálogo da plataforma (AlertDialog) antes de substituir o conteúdo.
+  const [pendingId, setPendingId] = useState<string | null>(null)
   const [erro, setErro] = useState('')
 
   useEffect(() => {
@@ -76,12 +89,17 @@ export function ModeloContratoSeletor({
   }, [])
 
   async function handleSelect(id: string) {
-    if (
-      temConteudo &&
-      !window.confirm('O contrato já tem conteúdo. Substituir pelo modelo escolhido?')
-    ) {
+    // Contrato já preenchido: pergunta no DIÁLOGO da plataforma (AlertDialog)
+    // antes de substituir — nada de window.confirm nativo.
+    if (temConteudo) {
+      setPendingId(id)
       return
     }
+    carregarModelo(id)
+  }
+
+  /** Carrega corpo + anexos + aditivos do modelo escolhido e entrega em seções. */
+  async function carregarModelo(id: string) {
     setModeloId(id)
     setCarregando(true)
     setErro('')
@@ -156,6 +174,36 @@ export function ModeloContratoSeletor({
           {erro}
         </p>
       )}
+
+      {/* Confirmação de substituição no padrão da plataforma (sem window.confirm). */}
+      <AlertDialog
+        open={pendingId !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingId(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Substituir o conteúdo atual?</AlertDialogTitle>
+            <AlertDialogDescription>
+              O contrato já tem conteúdo. Ao carregar o modelo selecionado, o conteúdo atual será
+              substituído pelo corpo, anexos e termos aditivos do modelo. Deseja continuar?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => setPendingId(null)}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const alvo = pendingId
+                setPendingId(null)
+                if (alvo) carregarModelo(alvo)
+              }}
+            >
+              Substituir
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
