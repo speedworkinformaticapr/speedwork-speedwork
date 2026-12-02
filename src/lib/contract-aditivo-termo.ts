@@ -40,7 +40,18 @@ export function gerarTermoAditivoHtml(data: ContractDocData, tipo: string, adica
 <p>${data.local_data || 'Campo Largo'}, ${DATA_BR(data.data_inicio)}.</p>
 <p>______________________________________<br/>${data.cliente_representante || '[representante da CONTRATANTE]'}${data.cliente_representante_cpf ? ` — CPF: ${data.cliente_representante_cpf}` : ''}</p>
 <p>______________________________________<br/>${CONTRATADA.representante} — CPF: ${CONTRATADA.cpf}</p>
+${blocoTestemunhasHtml()}
 `.trim()
+}
+
+/** Bloco de TESTEMUNHAS do termo aditivo: as duas testemunhas padrão da
+ * Speedwork (nome/CPF), no mesmo formato do bloco de assinaturas do corpo do
+ * contrato (blocoAssinaturasTexto / rodapeAssinaturasParagrafos). */
+function blocoTestemunhasHtml(): string {
+  const testemunhas = CONTRATADA.testemunhas
+    .map((t) => `<p>______________________________________<br/>${t.nome} — CPF: ${t.cpf}</p>`)
+    .join('\n')
+  return `<p><strong>TESTEMUNHAS:</strong></p>\n${testemunhas}`
 }
 
 /** Texto corrido do termo (sem HTML) — para descrição/preview. */
