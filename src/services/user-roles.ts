@@ -3,7 +3,9 @@ import { supabase } from '@/lib/supabase/client'
 /**
  * Papéis de acesso que têm área própria e são controlados pelos checkboxes
  * de classificação da tela "Editar Registro".
- *  - Cliente  → papel 'client' (área /client/dashboard)
+ *  - Cliente  → marca profiles.is_client + profiles.role = 'client'
+ *    (o acesso à área do cliente vem do role do perfil; NÃO existe papel
+ *    'client'/'cliente' em user_roles)
  *  - Autor    → papel 'autor'  (painel de posts /admin/settings/blog)
  *
  * Atleta/Clube/Fornecedor são classificações sem área própria: alteram
@@ -13,6 +15,12 @@ export const ROLE_CHECKBOX_MAP: Record<string, string> = {
   is_client: 'client',
   is_author: 'autor',
 }
+
+/**
+ * Papéis que existem de fato na tabela user_roles. Nenhum outro valor é
+ * gravado lá — a marcação de cliente vive em profiles.is_client.
+ */
+const USER_ROLES_VALIDOS = ['admin', 'autor', 'athlete', 'master']
 
 const ADMIN_ROLES = ['admin', 'master']
 
@@ -100,17 +108,33 @@ export function computeRoleChange(input: RoleSyncInput): RoleSyncResult {
 
 /** Garante a linha ativa em user_roles para o papel informado. */
 export async function grantUserRole(userId: string, role: string): Promise<void> {
-  const { data: existing } = await supabase
+  if (!USER_ROLES_VALIDOS.includes(role)) {
+    console.warn(
+      `[user-roles] Papel '${role}' não é um papel de acesso válido em user_roles; gravação ignorada.`,
+    )
+    return
+  }
+
+  // Upsert idempotente: a unique (user_id, role) evita 409 por duplicidade.
+  const { error } = await supabase
     .from('user_roles')
-    .select('id')
-    .eq('user_id', userId)
-    .eq('role', role)
-    .maybeSingle()
+    .upsert({ user_id: userId, role }, { onConflict: 'user_id,role', ignoreDuplicates: true })
 
-  if (existing) return
+  if (!error) return
 
-  const { error } = await supabase.from('user_roles').insert({ user_id: userId, role })
-  if (error) throw error
+  // 23503 = FK user_roles_user_id_fkey: o usuário não existe mais em
+  // auth.users (perfil órfão, deletado do auth). A checagem de existência
+  // em auth.users não é possível pelo browser (schema auth não exposto),
+  // então a própria FK é a verificação: não inserir, avisar no console e
+  // deixar o save do perfil seguir normalmente.
+  if (error.code === '23503') {
+    console.warn(
+      `[user-roles] Usuário ${userId} não existe em auth.users; papel '${role}' não gravado em user_roles.`,
+    )
+    return
+  }
+
+  throw error
 }
 
 /**
@@ -138,7 +162,8 @@ export async function syncUserRolesAfterSave(
 ): Promise<void> {
   const final = finalRole.toLowerCase()
 
-  if (final === 'client') await grantUserRole(userId, 'client')
+  // Cliente NÃO vira linha em user_roles: o acesso vem de profiles.is_client
+  // e profiles.role (use-auth mescla o role do perfil nos papéis ativos).
   if (final === 'autor') await grantUserRole(userId, 'autor')
 
   const previous = (previousRole || 'user').toLowerCase()
