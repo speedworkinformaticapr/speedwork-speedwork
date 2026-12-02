@@ -52,6 +52,7 @@ import {
 } from '@/lib/contract-form-doc'
 import { fetchSigners, saveSigners, type SignerRow } from '@/lib/contract-signers'
 import { ContratoEditorGuias } from '@/components/contracts/ContratoEditorGuias'
+import { ModeloContratoSeletor } from './components/ModeloContratoSeletor'
 
 export default function AdminContratoForm() {
   const { id } = useParams()
@@ -620,6 +621,13 @@ export default function AdminContratoForm() {
         </TabsContent>
 
         <TabsContent value="contrato" className="space-y-4 bg-card p-4 md:p-6 border rounded-xl">
+          <ModeloContratoSeletor
+            temConteudo={!!content.trim()}
+            onCarregar={(texto) => {
+              setContent(contractConteudoParaHtml(texto))
+              setContentEditada(true)
+            }}
+          />
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" onClick={handleGerar} disabled={gerando}>
               <FileText className="w-4 h-4 mr-2" />
