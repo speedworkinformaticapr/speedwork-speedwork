@@ -6,6 +6,7 @@
 import { supabase } from '@/lib/supabase/client'
 import { contractConteudoParaHtml } from './contract-print'
 import { fillPlaceholders, type ContractDocData } from './contract-docx'
+import { secaoMarcada } from './contract-annex-sections'
 import { CONTRATADA } from './contract-speedwork'
 import { rotuloTestemunha, testemunhasDoDocumento, type Testemunha } from './contract-testemunhas'
 
@@ -37,11 +38,14 @@ async function dadosTestemunhasContrato(contratoId: string): Promise<ContractDoc
  * (do contrato impresso), as {{variáveis}} do anexo são substituídas pelos
  * valores reais — inclusive as 6 de testemunha; sem dados (prévia do modelo),
  * o conteúdo segue cru, com os placeholders visíveis. */
-export async function carregarAnexosModelo(dados?: ContractDocData): Promise<SecaoDocumento[]> {
+export async function carregarAnexosModelo(
+  dados?: ContractDocData,
+  templateId: string = TEMPLATE_V6_ID,
+): Promise<SecaoDocumento[]> {
   const { data } = await supabase
     .from('contract_annexes')
     .select('annex_type, version, content')
-    .eq('contract_id', TEMPLATE_V6_ID)
+    .eq('contract_id', templateId)
     .order('version')
   return (data || []).map((a: { annex_type: string | null; content: string | null }) => {
     const cru = a.content || ''
@@ -67,6 +71,78 @@ export async function carregarAditivosDoContrato(contratoId: string): Promise<Se
       html: contractConteudoParaHtml(a.content || ''),
     }),
   )
+}
+
+/** Status que contam como aditivo VIGENTE para montar o documento: RASCUNHO
+ * (em elaboração), ASSINATURAS (em coleta) e ASSINADO (fechado, vale). Só
+ * CANCELADO fica de fora — comparação case-insensitive como no AddendumsV2. */
+export function aditivoVigente(status: string | null | undefined): boolean {
+  const s = (status || '').trim().toUpperCase()
+  return s === 'ASSINADO' || s === 'ASSINATURAS' || s === 'RASCUNHO'
+}
+
+/** Aditivos VIGENTES do contrato (contract_additives), com id e número —
+ * usados como guias/seções próprias na edição e na impressão completa. */
+export async function carregarAditivosVigentes(
+  contratoId: string,
+): Promise<(SecaoDocumento & { id: string; numero: number | null })[]> {
+  const { data } = await supabase
+    .from('contract_additives')
+    .select('id, title, additive_number, content, status')
+    .eq('contract_id', contratoId)
+    .order('additive_number')
+  return (
+    (data || []) as {
+      id: string
+      title: string | null
+      additive_number: number | null
+      content: string | null
+      status: string | null
+    }[]
+  )
+    .filter((a) => aditivoVigente(a.status))
+    .map((a) => ({
+      id: a.id,
+      numero: a.additive_number ?? null,
+      titulo: a.title || `Termo Aditivo Nº ${a.additive_number ?? ''}`.trim(),
+      html: contractConteudoParaHtml(a.content || ''),
+    }))
+}
+
+/**
+ * Monta o conteúdo do documento EM SEÇÕES MARCADAS (contract-annex-sections),
+ * na ordem do documento: corpo → anexos do modelo (contract_annexes, com as
+ * {{variáveis}} substituídas por `dados`) → aditivos vigentes do contrato
+ * (contract_additives, rotulados "Termo Aditivo N"). É o formato que o editor
+ * por guias (ContratoEditorGuias) abre como: Corpo do Contrato, Anexo 1..N,
+ * Termo Aditivo 1..N — cada guia com os valores reais preenchidos.
+ */
+export async function montarConteudoEmSecoes(
+  corpoHtml: string,
+  dados: ContractDocData | undefined,
+  contratoId: string | null,
+  templateId?: string,
+): Promise<string> {
+  const [anexos, aditivos] = await Promise.all([
+    carregarAnexosModelo(dados, templateId),
+    contratoId ? carregarAditivosVigentes(contratoId) : Promise.resolve([]),
+  ])
+  const secoes: { key: string; title: string; html: string }[] = [
+    { key: 'contrato', title: 'Contrato', html: corpoHtml },
+  ]
+  anexos.forEach((a, i) => {
+    if (!a.html.trim()) return
+    secoes.push({ key: `anexo:${i + 1}`, title: a.titulo, html: a.html })
+  })
+  aditivos.forEach((a) => {
+    if (!a.html.trim()) return
+    secoes.push({
+      key: `aditivo:${a.id}`,
+      title: `Termo Aditivo ${a.numero ?? ''}`.trim(),
+      html: a.html,
+    })
+  })
+  return secoes.map((s) => secaoMarcada(s.key, s.title, s.html)).join('\n')
 }
 
 /** Título de seção embutido no HTML quando o conteúdo não traz o seu próprio
