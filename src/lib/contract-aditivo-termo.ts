@@ -49,8 +49,16 @@ ${blocoTestemunhasHtml(data)}
  * e-mail da assinatura, ou nome) ou, sem escolha, as padrão da Speedwork. */
 function blocoTestemunhasHtml(data: ContractDocData): string {
   const testemunhas = testemunhasDoDocumento(
-    data.testemunha_contratante,
-    data.testemunha_contratada,
+    {
+      nome: data.testemunha_contratante_nome,
+      cpf: data.testemunha_contratante_cpf,
+      email: data.testemunha_contratante_email,
+    },
+    {
+      nome: data.testemunha_contratada_nome,
+      cpf: data.testemunha_contratada_cpf,
+      email: data.testemunha_contratada_email,
+    },
   )
     .map(
       (t: Testemunha) =>

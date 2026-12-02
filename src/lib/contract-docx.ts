@@ -19,6 +19,7 @@ import {
 } from 'docx'
 import { run, h1, FONT, DARK } from './docx-style'
 import { CONTRATADA, CONTRATO_PADROES } from './contract-speedwork'
+import { rotuloTestemunha, testemunhasDoDocumento, type Testemunha } from './contract-testemunhas'
 import { carregarContractBranding, type ContractBranding } from './contract-branding'
 import { supabase } from '@/lib/supabase/client'
 import { CONTRATO_V6_CORPO } from './contract-v6-corpo'
@@ -89,6 +90,14 @@ export interface ContractDocData {
   valores_conteudo?: ValoresConteudo | null
   /** Preços mensais dos módulos adicionais (Anexo III, item 5). */
   valores_modulo?: ValoresModulo | null
+  /** Testemunhas escolhidas no contrato (colunas testemunha_* de contratos).
+   * Sem escolha, os geradores usam as padrão da Speedwork (CONTRATADA.testemunhas). */
+  testemunha_contratante_nome?: string | null
+  testemunha_contratante_cpf?: string | null
+  testemunha_contratante_email?: string | null
+  testemunha_contratada_nome?: string | null
+  testemunha_contratada_cpf?: string | null
+  testemunha_contratada_email?: string | null
 }
 
 /** Preços dos serviços opcionais de produção de conteúdo (Anexo I, item 7.9). */
@@ -161,10 +170,21 @@ function blocoAssinaturasTexto(data: ContractDocData): string {
     `CPF: ${CONTRATADA.cpf}`,
     '',
     'TESTEMUNHAS:',
-    ...CONTRATADA.testemunhas.flatMap((t) => [
+    ...testemunhasDoDocumento(
+      {
+        nome: data.testemunha_contratante_nome,
+        cpf: data.testemunha_contratante_cpf,
+        email: data.testemunha_contratante_email,
+      },
+      {
+        nome: data.testemunha_contratada_nome,
+        cpf: data.testemunha_contratada_cpf,
+        email: data.testemunha_contratada_email,
+      },
+    ).flatMap((t: Testemunha) => [
       '',
       `______________________________________`,
-      t.nome,
+      rotuloTestemunha(t),
       `CPF: ${t.cpf}`,
     ]),
   ]

@@ -68,6 +68,12 @@ interface ContratoRow {
   cliente_representante_nome?: string | null
   cliente_representante_cpf?: string | null
   cliente_email_notificacao?: string | null
+  testemunha_contratante_nome?: string | null
+  testemunha_contratante_cpf?: string | null
+  testemunha_contratante_email?: string | null
+  testemunha_contratada_nome?: string | null
+  testemunha_contratada_cpf?: string | null
+  testemunha_contratada_email?: string | null
   profiles?: { name?: string | null } | null
 }
 
@@ -232,6 +238,13 @@ export default function AddendumsV2() {
       data_fim: dataVigenciaFinal || contrato?.data_fim,
       reajuste_date: contrato?.reajuste_date,
       plano: planoDoc,
+      // Testemunhas do contrato (fallback no gerador: padrões da Speedwork)
+      testemunha_contratante_nome: contrato?.testemunha_contratante_nome || null,
+      testemunha_contratante_cpf: contrato?.testemunha_contratante_cpf || null,
+      testemunha_contratante_email: contrato?.testemunha_contratante_email || null,
+      testemunha_contratada_nome: contrato?.testemunha_contratada_nome || null,
+      testemunha_contratada_cpf: contrato?.testemunha_contratada_cpf || null,
+      testemunha_contratada_email: contrato?.testemunha_contratada_email || null,
     }),
     [
       contrato,
