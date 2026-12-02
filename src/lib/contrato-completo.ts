@@ -5,6 +5,7 @@
 // NOVA na impressão — mesmo comportamento que os anexos embutidos já tinham.
 import { supabase } from '@/lib/supabase/client'
 import { contractConteudoParaHtml } from './contract-print'
+import { fillPlaceholders, type ContractDocData } from './contract-docx'
 import { CONTRATADA } from './contract-speedwork'
 import { rotuloTestemunha, testemunhasDoDocumento, type Testemunha } from './contract-testemunhas'
 
@@ -16,17 +17,40 @@ export interface SecaoDocumento {
   html: string
 }
 
-/** Anexos do modelo V6 (contract_annexes), na ordem de version. */
-export async function carregarAnexosModelo(): Promise<SecaoDocumento[]> {
+/**
+ * Dados do contrato para a substituição de variáveis nos anexos do modelo:
+ * os 6 campos testemunha_* (com fallback Speedwork no gerador) — anexo é do
+ * MODELO (compartilhado), a substituição usa os valores do contrato impresso.
+ */
+async function dadosTestemunhasContrato(contratoId: string): Promise<ContractDocData> {
+  const { data } = await supabase
+    .from('contratos')
+    .select(
+      'testemunha_contratante_nome, testemunha_contratante_cpf, testemunha_contratante_email, testemunha_contratada_nome, testemunha_contratada_cpf, testemunha_contratada_email',
+    )
+    .eq('id', contratoId)
+    .maybeSingle()
+  return (data || {}) as Partial<ContractDocData> as ContractDocData
+}
+
+/** Anexos do modelo V6 (contract_annexes), na ordem de version. Com `dados`
+ * (do contrato impresso), as {{variáveis}} do anexo são substituídas pelos
+ * valores reais — inclusive as 6 de testemunha; sem dados (prévia do modelo),
+ * o conteúdo segue cru, com os placeholders visíveis. */
+export async function carregarAnexosModelo(dados?: ContractDocData): Promise<SecaoDocumento[]> {
   const { data } = await supabase
     .from('contract_annexes')
     .select('annex_type, version, content')
     .eq('contract_id', TEMPLATE_V6_ID)
     .order('version')
-  return (data || []).map((a: { annex_type: string | null; content: string | null }) => ({
-    titulo: a.annex_type || 'Anexo',
-    html: contractConteudoParaHtml(a.content || ''),
-  }))
+  return (data || []).map((a: { annex_type: string | null; content: string | null }) => {
+    const cru = a.content || ''
+    const preenchido = dados ? fillPlaceholders(cru, dados) : cru
+    return {
+      titulo: a.annex_type || 'Anexo',
+      html: contractConteudoParaHtml(preenchido),
+    }
+  })
 }
 
 /** Aditivos do contrato (contract_additives), ordenados por additive_number. */
@@ -70,8 +94,9 @@ export function montarDocumentoCompletoHtml(corpo: string, secoes: SecaoDocument
 /** Carrega anexos do modelo + aditivos do contrato e junta tudo com o corpo,
  * na ORDEM DO DOCUMENTO — atalho usado pela visualização e pela impressão. */
 export async function carregarDocumentoCompletoHtml(corpo: string, contratoId: string) {
+  const dados = await dadosTestemunhasContrato(contratoId)
   const [anexos, aditivos] = await Promise.all([
-    carregarAnexosModelo(),
+    carregarAnexosModelo(dados),
     carregarAditivosDoContrato(contratoId),
   ])
   return { html: montarDocumentoCompletoHtml(corpo, [...anexos, ...aditivos]), anexos, aditivos }
