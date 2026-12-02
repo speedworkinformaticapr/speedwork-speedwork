@@ -50,11 +50,19 @@ export function friendlyDeleteError(error: any): string {
  */
 export async function hardDeleteUser(userId: string): Promise<{ error?: string }> {
   // 1) Remove a conta de autenticação (auth.users + sessões/fatores MFA)
-  const { error: fnError } = await supabase.functions.invoke('delete-user', {
+  const { data: fnData, error: fnError } = await supabase.functions.invoke('delete-user', {
     body: { target_user_id: userId },
   })
   if (fnError) {
-    return { error: friendlyDeleteError(fnError) }
+    // Usuário órfão: existe só em public.profiles, sem linha em auth.users.
+    // A edge function pode responder 400 "User not found" (versão antiga) ou
+    // 200 { status: 'orphan' } — em ambos os casos não há nada a apagar na
+    // autenticação e a exclusão do perfil deve seguir normalmente.
+    const rawMsg: string = fnError.message || ''
+    const notFound = /user not found/i.test(rawMsg) || (fnData as any)?.status === 'orphan'
+    if (!notFound) {
+      return { error: friendlyDeleteError(fnError) }
+    }
   }
 
   // 2) Remove a linha do perfil

@@ -36,6 +36,19 @@ Deno.serve(async (req) => {
     // (sessions, identities, mfa_factors, user_roles, athletes etc.) são
     // removidas em cascata pelas FKs ON DELETE CASCADE do auth.users.
     const { error: deleteError } = await supabaseAdmin.auth.admin.deleteUser(target_user_id)
+
+    // Usuário "órfão": existe só em public.profiles, sem linha em auth.users.
+    // Nesse caso não há nada a apagar na autenticação — responde 200 com
+    // status "orphan" para que o frontend siga apagando o perfil normalmente.
+    if (
+      deleteError &&
+      (deleteError.code === 'user_not_found' || /user not found/i.test(deleteError.message ?? ''))
+    ) {
+      return new Response(JSON.stringify({ success: true, status: 'orphan' }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
     if (deleteError) throw deleteError
 
     return new Response(JSON.stringify({ success: true }), {
