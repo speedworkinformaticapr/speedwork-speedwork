@@ -1,8 +1,9 @@
 /**
  * ModeloContratoSeletor — list-box para escolher o modelo de contrato (tabela
  * contract_templates) na guia "Contratos e Aditivos". Ao escolher, busca o
- * corpo do modelo e os anexos (contract_annexes, Anexo 1 a 5) e entrega o
- * texto unido ao formulário, que o aplica no editor por guias.
+ * corpo do modelo e os anexos (contract_annexes, Anexo 1 a 5) e entrega o HTML
+ * já dividido em seções marcadas (corpo + uma seção por anexo), para o editor
+ * por guias abrir cada anexo em guia própria ao lado do corpo.
  */
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase/client'
@@ -14,6 +15,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { contractTextoParaHtml } from '@/lib/contract-docx'
+import { secaoMarcada, tituloAbaAnexo } from '@/lib/contract-annex-sections'
 
 type Modelo = { id: string; name: string }
 
@@ -22,7 +25,7 @@ export function ModeloContratoSeletor({
   onCarregar,
 }: {
   temConteudo: boolean
-  onCarregar: (texto: string) => void
+  onCarregar: (html: string) => void
 }) {
   const [modelos, setModelos] = useState<Modelo[]>([])
   const [modeloId, setModeloId] = useState('')
@@ -63,8 +66,15 @@ export function ModeloContratoSeletor({
       return
     }
     const corpo = ((tpl.data as any).content as string) ?? ''
-    const partes = ((anexos.data ?? []) as any[]).map((a) => (a.content as string) ?? '')
-    onCarregar([corpo, ...partes].join('\n'))
+    // Corpo = seção "contrato"; cada anexo = uma seção própria (guia no editor).
+    const secoes = [secaoMarcada('contrato', 'Contrato', contractTextoParaHtml(corpo))]
+    ;((anexos.data ?? []) as any[]).forEach((a, i) => {
+      const titulo = tituloAbaAnexo(i + 1)
+      secoes.push(
+        secaoMarcada(`anexo:${i + 1}`, titulo, contractTextoParaHtml((a.content as string) ?? '')),
+      )
+    })
+    onCarregar(secoes.join('\n'))
   }
 
   return (
