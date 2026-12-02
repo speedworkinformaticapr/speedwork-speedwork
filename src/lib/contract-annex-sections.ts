@@ -14,7 +14,9 @@ export interface ContractSection {
   html: string
 }
 
-const RE = /<p data-contract-section="([^"]*)">/g
+// Tolerante a outros atributos no wrapper (ex.: class="contrato-titulo" que
+// marcarTitulo adiciona ao primeiro <p> do conteúdo).
+const RE = /<p[^>]*\bdata-contract-section="([^"]*)"[^>]*>/g
 
 // Início de um anexo no HTML: div data-page-break opcional + <h2>ANEXO …
 const RE_INICIO_ANEXO = /(?:<div[^>]*data-page-break[^>]*>\s*<\/div>\s*)?<h2[^>]*>\s*ANEXO\s/gi
@@ -54,20 +56,28 @@ export function splitContractSections(content: string): ContractSection[] {
       const m = marcadas[i]
       const inicio = m.index as number
       const fim = i + 1 < marcadas.length ? (marcadas[i + 1].index as number) : content.length
-      const pedaco = content.slice(inicio, fim)
+      let pedaco = content.slice(inicio, fim)
       const [key, titulo = ''] = m[1].split('|')
-      if (secoes.length === 0 && key !== 'contrato' && inicio > 0) {
-        // Texto antes do primeiro bloco marcado (sem seção "contrato"
-        // explícita) preservado como primeira seção do corpo.
-        secoes.push({ key: 'contrato', title: 'Contrato', html: content.slice(0, inicio) })
+      if (secoes.length === 0 && inicio > 0) {
+        // Texto ANTES do primeiro bloco marcado nunca é descartado: sem seção
+        // "contrato" explícita, ele vira a primeira seção do corpo; com ela
+        // (key "contrato"), entra no COMEÇO da própria seção.
+        const prefixo = content.slice(0, inicio)
+        if (key !== 'contrato') {
+          secoes.push({ key: 'contrato', title: 'Contrato', html: prefixo })
+        } else {
+          pedaco = prefixo + pedaco
+        }
       }
-      if (secoes.length > 0) secoes[secoes.length - 1].html += pedaco
-      else
-        secoes.push({
-          key,
-          title: titulo || (key === 'contrato' ? 'Contrato' : `Anexo ${key.replace('anexo:', '')}`),
-          html: pedaco,
-        })
+      // CADA bloco marcado vira a PRÓPRIA seção (guia), na ordem em que aparece
+      // — a fatia vai do início do bloco até o início do seguinte. Anexar a
+      // fatia na seção ANTERIOR colapsaria corpo + anexos + aditivos numa
+      // única guia (bug exibido na geração V6).
+      secoes.push({
+        key,
+        title: titulo || (key === 'contrato' ? 'Contrato' : `Anexo ${key.replace('anexo:', '')}`),
+        html: pedaco,
+      })
     }
     return secoes
   }
