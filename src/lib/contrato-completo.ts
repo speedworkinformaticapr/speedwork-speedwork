@@ -1,11 +1,15 @@
 // Montagem do CONTRATO COMPLETO para visualização e impressão: corpo V6
 // (contratos.content) + anexos do modelo (contract_annexes do template
-// 'SGC4WEB - V6') + aditivos do contrato (contract_additives, em ordem de
-// additive_number). Cada anexo/aditivo vira uma seção que começa em PÁGINA
-// NOVA na impressão — mesmo comportamento que os anexos embutidos já tinham.
+// 'SGC4WEB - V6', rótulo REAL de annex_type, {{variáveis}} preenchidas com os
+// dados do contrato) + aditivos do contrato (contract_additives, em ordem de
+// additive_number, rótulo "Termo Aditivo N"). Cada anexo/aditivo vira uma
+// seção que começa em PÁGINA NOVA na impressão — mesmo comportamento que os
+// anexos embutidos já tinham. Também expõe carregarDadosDoContrato(), que
+// junta cliente/SLA/plano/testemunhas para o seletor de modelo preencher as
+// guias da tela Editar Contrato.
 import { supabase } from '@/lib/supabase/client'
 import { contractConteudoParaHtml } from './contract-print'
-import { fillPlaceholders, type ContractDocData } from './contract-docx'
+import { fillPlaceholders, type ContractDocData, type PlanLimits } from './contract-docx'
 import { secaoMarcada } from './contract-annex-sections'
 import { CONTRATADA } from './contract-speedwork'
 import { rotuloTestemunha, testemunhasDoDocumento, type Testemunha } from './contract-testemunhas'
@@ -22,16 +26,104 @@ export interface SecaoDocumento {
  * Dados do contrato para a substituição de variáveis nos anexos do modelo:
  * os 6 campos testemunha_* (com fallback Speedwork no gerador) — anexo é do
  * MODELO (compartilhado), a substituição usa os valores do contrato impresso.
+ * Fontes: contrato (contratos), cliente (profiles), SLA (sla_types) e plano
+ * (plans via contract_services do contrato).
  */
 async function dadosTestemunhasContrato(contratoId: string): Promise<ContractDocData> {
   const { data } = await supabase
     .from('contratos')
     .select(
-      'testemunha_contratante_nome, testemunha_contratante_cpf, testemunha_contratante_email, testemunha_contratada_nome, testemunha_contratada_cpf, testemunha_contratada_email',
+      `numero_contrato,
+       cliente_id,
+       cliente_representante_nome,
+       cliente_representante_cpf,
+       cliente_email_notificacao,
+       valor_ciclo,
+       duracao_ciclo,
+       data_inicio,
+       data_fim,
+       reajuste_date,
+       sla_id,
+       testemunha_contratante_nome,
+       testemunha_contratante_cpf,
+       testemunha_contratante_email,
+       testemunha_contratada_nome,
+       testemunha_contratada_cpf,
+       testemunha_contratada_email`,
     )
     .eq('id', contratoId)
     .maybeSingle()
-  return (data || {}) as Partial<ContractDocData> as ContractDocData
+  if (!data) return {}
+
+  // Cliente (profiles), SLA (sla_types) e serviços do contrato em paralelo —
+  // os {{placeholders}} dos anexos do modelo saem com os VALORES reais.
+  const [clienteRes, slaRes, planRes] = await Promise.all([
+    data.cliente_id
+      ? supabase
+          .from('profiles')
+          .select('name, cpf_cnpj, address, email')
+          .eq('id', data.cliente_id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    data.sla_id
+      ? supabase
+          .from('sla_types')
+          .select('response_time, resolution_time')
+          .eq('id', data.sla_id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    supabase.from('contract_services').select('service_id').eq('contract_id', contratoId),
+  ])
+  const cliente = (clienteRes.data || null) as {
+    name: string | null
+    cpf_cnpj: string | null
+    address: string | null
+    email: string | null
+  } | null
+  const sla = (slaRes.data || null) as {
+    response_time: string | null
+    resolution_time: string | null
+  } | null
+  const serviceIds = ((planRes.data || []) as { service_id: string }[]).map((s) => s.service_id)
+  const plano = serviceIds.length
+    ? (
+        (await supabase
+          .from('plans')
+          .select(
+            'name, max_users, max_storage_gb, max_traffic_gb, max_pages, max_emails, max_domains, support_hours, sla_description, reajuste_index',
+          )
+          .in('service_id', serviceIds)
+          .eq('is_active', true)
+          .limit(1)
+          .maybeSingle()) as { data: PlanLimits | null }
+      ).data
+    : null
+  return {
+    numero_contrato: data.numero_contrato,
+    cliente_nome: cliente?.name || null,
+    cliente_razao: cliente?.name || null,
+    cliente_cnpj: cliente?.cpf_cnpj || null,
+    cliente_endereco: cliente?.address || null,
+    cliente_representante: data.cliente_representante_nome,
+    cliente_representante_cpf: data.cliente_representante_cpf,
+    cliente_email_notificacao: data.cliente_email_notificacao,
+    cliente_email: cliente?.email || null,
+    valor_mensal: data.valor_ciclo,
+    data_inicio: data.data_inicio,
+    data_fim: data.data_fim,
+    reajuste_date: data.reajuste_date,
+    // SLA: só prazos numéricos entram (numOuNull no fillPlaceholders filtra
+    // texto livre como "Variável por prioridade", caindo no padrão do modelo).
+    sla_resposta_horas: sla?.response_time ?? null,
+    sla_resolucao_horas: sla?.resolution_time ?? null,
+    testemunha_contratante_nome: data.testemunha_contratante_nome,
+    testemunha_contratante_cpf: data.testemunha_contratante_cpf,
+    testemunha_contratante_email: data.testemunha_contratante_email,
+    testemunha_contratada_nome: data.testemunha_contratada_nome,
+    testemunha_contratada_cpf: data.testemunha_contratada_cpf,
+    testemunha_contratada_email: data.testemunha_contratada_email,
+    plano,
+  }
 }
 
 /** Anexos do modelo V6 (contract_annexes), na ordem de version. Com `dados`
@@ -55,6 +147,19 @@ export async function carregarAnexosModelo(
       html: contractConteudoParaHtml(preenchido),
     }
   })
+}
+
+/**
+ * Dados do contrato em edição, para substituição de variáveis nas telas:
+ * contrato + cliente + SLA + plano + as 6 testemunhas — usado pelo seletor de
+ * modelo ao carregar anexos do modelo com os VALORES do contrato. Sem
+ * contrato (null), devolve undefined: as guias mostram os {{placeholders}}.
+ */
+export async function carregarDadosDoContrato(
+  contratoId: string | null,
+): Promise<ContractDocData | undefined> {
+  if (!contratoId) return undefined
+  return dadosTestemunhasContrato(contratoId)
 }
 
 /** Aditivos do contrato (contract_additives), ordenados por additive_number. */
@@ -111,10 +216,11 @@ export async function carregarAditivosVigentes(
 
 /**
  * Monta o conteúdo do documento EM SEÇÕES MARCADAS (contract-annex-sections),
- * na ordem do documento: corpo → anexos do modelo (contract_annexes, com as
- * {{variáveis}} substituídas por `dados`) → aditivos vigentes do contrato
- * (contract_additives, rotulados "Termo Aditivo N"). É o formato que o editor
- * por guias (ContratoEditorGuias) abre como: Corpo do Contrato, Anexo 1..N,
+ * na ordem do documento: corpo → anexos do modelo (contract_annexes, com o
+ * rótulo REAL de annex_type e as {{variáveis}} substituídas por `dados`) →
+ * aditivos vigentes do contrato (contract_additives, rotulados
+ * "Termo Aditivo N" pelo additive_number). É o formato que o editor por guias
+ * (ContratoEditorGuias) abre como: Corpo do Contrato, Anexo 1..5,
  * Termo Aditivo 1..N — cada guia com os valores reais preenchidos.
  */
 export async function montarConteudoEmSecoes(

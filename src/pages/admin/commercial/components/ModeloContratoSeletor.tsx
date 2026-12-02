@@ -6,11 +6,16 @@
  * additive_number), e entrega o HTML já dividido em seções marcadas
  * (corpo + uma seção por anexo + uma por aditivo), para o editor por guias
  * abrir cada parte em guia própria, na ordem do documento:
- * corpo → anexos → aditivos.
+ * corpo → anexos → aditivos. Os anexos vêm do BANCO (contract_annexes) com o
+ * rótulo real (annex_type) e já preenchidos com os valores das variáveis do
+ * contrato em edição (fillPlaceholders) — sem contrato, os {{placeholders}}
+ * seguem visíveis.
  */
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase/client'
 import { Label } from '@/components/ui/label'
+import { fillPlaceholders, type ContractDocData } from '@/lib/contract-docx'
+import { carregarDadosDoContrato } from '@/lib/contrato-completo'
 import {
   Select,
   SelectContent,
@@ -80,9 +85,14 @@ export function ModeloContratoSeletor({
     setModeloId(id)
     setCarregando(true)
     setErro('')
-    const [tpl, anexos, aditivos] = await Promise.all([
+    const [tpl, anexos, aditivos, dados] = await Promise.all([
       supabase.from('contract_templates').select('*').eq('id', id).single(),
-      supabase.from('contract_annexes').select('*').eq('contract_id', id).order('annex_type'),
+      // Ordem de version = Anexo 1 a 5 do modelo (annex_type é o RÓTULO real).
+      supabase
+        .from('contract_annexes')
+        .select('annex_type, version, content')
+        .eq('contract_id', id)
+        .order('version'),
       contractId
         ? supabase
             .from('contract_additives')
@@ -90,6 +100,9 @@ export function ModeloContratoSeletor({
             .eq('contract_id', contractId)
             .order('additive_number', { ascending: true })
         : Promise.resolve({ data: [] as any[], error: null }),
+      // Dados do contrato em edição: sem eles (contrato novo), os anexos do
+      // modelo ficam CRUS, com os {{placeholders}} visíveis.
+      carregarDadosDoContrato(contractId),
     ])
     setCarregando(false)
     if (tpl.error || !tpl.data) {
@@ -97,21 +110,26 @@ export function ModeloContratoSeletor({
       return
     }
     const corpo = ((tpl.data as any).content as string) ?? ''
-    // Corpo = seção "contrato"; cada anexo = uma seção própria (guia no editor);
-    // depois, cada ADITIVO VIGENTE do contrato = uma seção própria, na ordem do
-    // documento (corpo → anexos → aditivos).
+    // Corpo = seção "contrato"; cada anexo = uma seção própria (guia no editor,
+    // RÓTULO = annex_type real de contract_annexes); depois, cada ADITIVO
+    // VIGENTE do contrato = uma seção própria, na ordem do documento
+    // (corpo → anexos → aditivos) — sem rótulo duplicado.
     const secoes = [secaoMarcada('contrato', 'Contrato', contractTextoParaHtml(corpo))]
     ;((anexos.data ?? []) as any[]).forEach((a, i) => {
-      const titulo = tituloAbaAnexo(i + 1)
-      secoes.push(
-        secaoMarcada(`anexo:${i + 1}`, titulo, contractTextoParaHtml((a.content as string) ?? '')),
+      const rotulo = ((a.annex_type as string) || tituloAbaAnexo(i + 1)).trim()
+      const html = contractTextoParaHtml(
+        dados
+          ? fillPlaceholders((a.content as string) ?? '', dados)
+          : ((a.content as string) ?? ''),
       )
+      secoes.push(secaoMarcada(`anexo:${i + 1}`, rotulo, html))
     })
     const vigentes = ((aditivos.data ?? []) as AditivoRow[]).filter((a) => aditivoVigente(a.status))
     vigentes.forEach((a) => {
-      const numero = a.additive_number ?? 0
-      const descricao = (a.title || a.description || '').trim()
-      const titulo = descricao ? `Aditivo ${numero} – ${descricao}` : `Aditivo ${numero}`
+      const numero = a.additive_number
+      // Rótulo da guia = "Termo Aditivo N" pelo additive_number (sem duplicar o
+      // "Termo"/"Anexo" que porventura venha no title do banco).
+      const titulo = numero != null ? `Termo Aditivo ${numero}` : 'Termo Aditivo'
       secoes.push(secaoMarcada(`aditivo:${a.id}`, titulo, contractTextoParaHtml(a.content ?? '')))
     })
     onCarregar(secoes.join('\n'))
