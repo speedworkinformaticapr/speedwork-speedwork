@@ -29,9 +29,15 @@ import {
   CONTRACT_STATUS_LABEL,
   contractStatusBadgeClass,
 } from '@/lib/contract-status'
-import { contratoV6TextoDoModelo } from '@/lib/contract-docx'
-import { downloadContractDocx } from '@/lib/contract-docx-download'
-import { contractConteudoParaHtml, imprimirContrato } from '@/lib/contract-print'
+import { contratoV6TextoDoModelo, fillPlaceholders } from '@/lib/contract-docx'
+import { downloadContractCompletoDocx } from '@/lib/contract-docx-download'
+import { contractConteudoParaHtml, imprimirContratoCompleto } from '@/lib/contract-print'
+import {
+  blocoAssinaturasHtml,
+  carregarDadosDoContrato,
+  carregarDocumentoCompletoHtml,
+} from '@/lib/contrato-completo'
+import { testemunhasDoDocumento } from '@/lib/contract-testemunhas'
 import {
   Accordion,
   AccordionContent,
@@ -305,16 +311,43 @@ export default function AdminContratoForm() {
     await handleSave(undefined, texto)
   }
 
+  /** Contrato COMPLETO em HTML: corpo + anexos do modelo (contract_annexes) +
+   * termos aditivos vigentes (contract_additives), cada parte em PÁGINA
+   * PRÓPRIA (.secao-pagina), com as {{variáveis}} substituídas pelos valores do
+   * contrato selecionado (incluindo as 6 testemunha_*, fallback Speedwork).
+   * Sem contrato salvo, devolve só o corpo gerado. */
+  const montarHtmlCompleto = async (corpoHtml: string): Promise<string> => {
+    if (!contractId) return corpoHtml
+    const dados = await carregarDadosDoContrato(contractId)
+    const corpo = dados ? fillPlaceholders(corpoHtml, dados) : corpoHtml
+    return (await carregarDocumentoCompletoHtml(corpo, contractId)).html
+  }
+
+  /** Testemunhas do formulário (com fallback para as padrão da Speedwork). */
+  const testemunhasForm = () =>
+    testemunhasDoDocumento(
+      {
+        nome: form.testemunha_contratante_nome,
+        cpf: form.testemunha_contratante_cpf,
+        email: form.testemunha_contratante_email,
+      },
+      {
+        nome: form.testemunha_contratada_nome,
+        cpf: form.testemunha_contratada_cpf,
+        email: form.testemunha_contratada_email,
+      },
+    )
+
   const handleDownloadDocx = async () => {
     const texto =
       contentEditada || content ? content : contractConteudoParaHtml(await gerarConteudoV6())
     if (!texto) return
     const numero = (form as any).numero_contrato || `CTR-${Date.now()}`
-    await downloadContractDocx(
+    await downloadContractCompletoDocx(
       `Contrato ${numero}`,
-      texto,
+      await montarHtmlCompleto(texto),
       `${numero.replace(/[^\w-]/g, '')}-contrato.docx`,
-      false,
+      testemunhasForm(),
     )
   }
 
@@ -324,7 +357,16 @@ export default function AdminContratoForm() {
       return
     }
     const numero = (form as any).numero_contrato || 'contrato'
-    await imprimirContrato(`Contrato ${numero}`, content)
+    await imprimirContratoCompleto(
+      `Contrato ${numero}`,
+      await montarHtmlCompleto(content),
+      blocoAssinaturasHtml({
+        contratante: clienteInfo?.nome,
+        contratanteCpf: clienteInfo?.cnpj,
+        testemunhaContratante: testemunhasForm()[0],
+        testemunhaContratada: testemunhasForm()[1],
+      }),
+    )
   }
 
   /** Grava contract_services e contract_signers do formulário (tabela REAL contract_signers). */
