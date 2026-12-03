@@ -182,7 +182,7 @@ export function NotificationBell({ mobile }: NotificationBellProps) {
                         })}
                       </span>
                     </div>
-                    <p
+                    <div
                       className={cn(
                         'text-xs leading-relaxed line-clamp-2',
                         !notif.is_read
@@ -191,7 +191,7 @@ export function NotificationBell({ mobile }: NotificationBellProps) {
                       )}
                     >
                       {notif.message}
-                    </p>
+                    </div>
                     <div className="flex items-center gap-2 pt-2 opacity-0 group-hover:opacity-100 transition-opacity">
                       {!notif.is_read && (
                         <Button
