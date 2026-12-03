@@ -130,15 +130,15 @@ export function Footer() {
             </Link>
 
             {(systemData?.slogan || !systemData) && (
-              <p className="text-foreground/90 font-medium text-base md:text-lg max-w-sm mb-4 leading-relaxed italic border-l-4 border-primary pl-4">
+              <div className="text-foreground/90 font-medium text-base md:text-lg max-w-sm mb-4 leading-relaxed italic border-l-4 border-primary pl-4">
                 "{systemData?.slogan || 'Soluções inteligentes em tecnologia para o seu negócio.'}"
-              </p>
+              </div>
             )}
 
             {(systemData as any)?.short_description && (
-              <p className="text-muted-foreground text-sm max-w-sm mb-6 leading-relaxed">
+              <div className="text-muted-foreground text-sm max-w-sm mb-6 leading-relaxed">
                 {(systemData as any).short_description}
-              </p>
+              </div>
             )}
           </div>
           <div className="flex flex-col md:items-center">
@@ -251,16 +251,16 @@ export function Footer() {
 
               <div className="space-y-2 text-sm text-muted-foreground text-left md:text-right">
                 {systemData?.email && (
-                  <p className="hover:text-primary transition-colors">
+                  <div className="hover:text-primary transition-colors">
                     <a href={`mailto:${systemData.email}`}>{systemData.email}</a>
-                  </p>
+                  </div>
                 )}
                 {(systemData?.phone || systemData?.mobile) && (
-                  <p className="hover:text-primary transition-colors">
+                  <div className="hover:text-primary transition-colors">
                     <a href={`tel:${(systemData.phone || systemData.mobile)?.replace(/\D/g, '')}`}>
                       {systemData.phone || systemData.mobile}
                     </a>
-                  </p>
+                  </div>
                 )}
               </div>
             </div>

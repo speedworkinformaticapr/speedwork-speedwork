@@ -47,7 +47,7 @@ export function CookieConsent() {
               <Info className="h-5 w-5 text-primary" />
             </div>
             <div className="text-sm text-muted-foreground">
-              <p className="font-semibold text-foreground mb-1">Privacidade e Cookies</p>
+              <div className="font-semibold text-foreground mb-1">Privacidade e Cookies</div>
               Utilizamos cookies para melhorar sua experiência, personalizar anúncios e analisar
               nosso tráfego. Ao continuar navegando, você concorda com a nossa{' '}
               {systemData?.terms?.cookies ? (
