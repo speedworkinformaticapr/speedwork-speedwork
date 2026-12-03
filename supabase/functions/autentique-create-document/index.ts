@@ -45,6 +45,36 @@ const corsHeaders = {
     'authorization, x-client-info, apikey, content-type, x-webhook-secret',
 }
 
+type LogStatus = 'sucesso' | 'falha'
+
+/** Grava uma etapa do fluxo em integration_logs (falha silenciosa — o log
+ * nunca quebra o fluxo principal). `client` é o cliente com service role
+ * (a RLS da tabela aceita admin/master, mas aqui gravamos sempre). */
+function makeStepLogger(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  userId: string | undefined,
+  contractId: string | null,
+  flowType: string,
+) {
+  return async (step: string, status: LogStatus, errorMessage?: string | null) => {
+    try {
+      const msg = errorMessage
+        ? String(errorMessage).replace(/\s+/g, ' ').trim().slice(0, 500)
+        : null
+      await supabaseAdmin.from('integration_logs').insert({
+        user_id: userId ?? null,
+        contract_id: contractId,
+        flow_type: flowType,
+        step,
+        status,
+        error_message: msg,
+      })
+    } catch (e) {
+      console.warn('autentique-create-document: falha ao gravar log', step, e)
+    }
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
@@ -97,6 +127,17 @@ Deno.serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     )
 
+    // Logs por etapa em integration_logs (server-side, mesma tabela do
+    // frontend; RLS admin/master — aqui gravamos com service role).
+    const flowType =
+      document_type === 'aditivo'
+        ? 'aditivo_assinaturas'
+        : document_type === 'cancelamento' || document_type === 'termo_responsabilidade'
+          ? 'cancelamento_assinaturas'
+          : 'contrato_assinaturas'
+    const logStep = makeStepLogger(supabaseAdmin, admin.userId, contract_id, flowType)
+    await logStep('chamada_recebida', 'sucesso')
+
     // Contrato + cliente (CONTRATANTE). No aditivo, o termo gravado vem de
     // contract_additives e o signatário CONTRATANTE é o cliente do contrato.
     let aditivo: any = null
@@ -107,12 +148,14 @@ Deno.serve(async (req) => {
         .eq('id', additive_id)
         .single()
       if (aditivoError || !aditivoRow) {
+        await logStep('gravacao_signatarios', 'falha', 'Aditivo não encontrado')
         return new Response(JSON.stringify({ error: 'Aditivo não encontrado' }), {
           status: 404,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         })
       }
       if (aditivoRow.contract_id !== contract_id) {
+        await logStep('gravacao_signatarios', 'falha', 'Aditivo não pertence ao contrato informado')
         return new Response(
           JSON.stringify({ error: 'Aditivo não pertence ao contrato informado' }),
           {
@@ -132,11 +175,13 @@ Deno.serve(async (req) => {
       .eq('id', contract_id)
       .single()
     if (contratoError || !contrato) {
+      await logStep('chamada_autentique', 'falha', 'Contrato não encontrado no banco')
       return new Response(JSON.stringify({ error: 'Contrato não encontrado' }), {
         status: 404,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
     }
+    await logStep('gravacao_signatarios', 'sucesso')
 
     // Signatário padrão da CONTRATADA e nome do documento, em system_data.integrations.
     const { data: systemData } = await supabase
@@ -288,6 +333,9 @@ Deno.serve(async (req) => {
     // ===== Criação do documento =====
     // O PDF do documento é o conteúdo do contrato/termo (texto simples a partir do HTML).
     const text = htmlToPlainText(content || docName)
+    // Total de e-mails de assinatura que falharam (informado ao frontend no response).
+    let emailsFalhaCount = 0
+    await logStep('chamada_autentique', 'sucesso')
     const res = await autentiqueGraphQL<AutentiqueMutationResult>(
       apiKey,
       CREATE_DOCUMENT_MUTATION,
@@ -301,19 +349,27 @@ Deno.serve(async (req) => {
     )
 
     if (res.errors?.length) {
-      return new Response(
-        JSON.stringify({ error: `Autentique: ${res.errors.map((e) => e.message).join('; ')}` }),
-        { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      )
+      const msg = `Autentique: ${res.errors.map((e) => e.message).join('; ')}`
+      await logStep('resultado_integracao', 'falha', msg)
+      return new Response(JSON.stringify({ error: msg }), {
+        status: 502,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
     }
 
     const doc = res.data?.createDocument
     if (!doc) {
+      await logStep('resultado_integracao', 'falha', 'Autentique não retornou o documento')
       return new Response(JSON.stringify({ error: 'Autentique não retornou o documento' }), {
         status: 502,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
     }
+    await logStep(
+      'resultado_integracao',
+      'sucesso',
+      `Documento ${doc.name} (public_id ${doc.publicId})`,
+    )
 
     // ===== Persistência por tipo de documento =====
     // contrato: contract_signers + autentique_public_id em contratos
@@ -410,7 +466,11 @@ Deno.serve(async (req) => {
       }
       if (emailsFalha.length) {
         console.error('autentique-create-document: falha ao enviar e-mails para', emailsFalha)
+        await logStep('envio_emails', 'falha', `Falha no envio para: ${emailsFalha.join(', ')}`)
+      } else {
+        await logStep('envio_emails', 'sucesso')
       }
+      emailsFalhaCount = emailsFalha.length
     } else if (document_type === 'aditivo') {
       const updates = doc.signatures || []
       // Signatários do aditivo: reusa as linhas já criadas para o aditivo
@@ -486,7 +546,11 @@ Deno.serve(async (req) => {
       }
       if (emailsFalha.length) {
         console.error('autentique-create-document: falha ao enviar e-mails para', emailsFalha)
+        await logStep('envio_emails', 'falha', `Falha no envio para: ${emailsFalha.join(', ')}`)
+      } else {
+        await logStep('envio_emails', 'sucesso')
       }
+      emailsFalhaCount = emailsFalha.length
     } else {
       // Registro do termo de cancelamento/responsabilidade, dedup por (contract_id, type).
       await supabase.from('contract_cancel_documents').upsert(
@@ -500,12 +564,39 @@ Deno.serve(async (req) => {
       )
     }
 
-    return new Response(JSON.stringify({ ok: true, public_id: doc.publicId, name: doc.name }), {
-      status: 200,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    })
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        public_id: doc.publicId,
+        name: doc.name,
+        emails_falha: emailsFalhaCount,
+      }),
+      {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      },
+    )
   } catch (e) {
     console.error('autentique-create-document error:', e)
+    // Log de falha na etapa final — best effort: usa o corpo já lido quando
+    // possível (logStep pode não existir se a falha foi antes da sua criação).
+    try {
+      const msg = e instanceof Error ? e.message : 'Erro interno'
+      const adminClient = createClient(
+        Deno.env.get('SUPABASE_URL') ?? '',
+        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+      )
+      await adminClient.from('integration_logs').insert({
+        user_id: admin?.userId ?? null,
+        contract_id: null,
+        flow_type: 'contrato_assinaturas',
+        step: 'resultado_integracao',
+        status: 'falha',
+        error_message: msg.replace(/\s+/g, ' ').trim().slice(0, 500),
+      })
+    } catch (logErr) {
+      console.warn('autentique-create-document: falha ao gravar log no catch', logErr)
+    }
     return new Response(
       JSON.stringify({ error: e instanceof Error ? e.message : 'Erro interno' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },

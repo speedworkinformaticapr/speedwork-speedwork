@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { maskDocument } from '@/lib/cpf-cnpj'
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus, Trash2, AlertTriangle } from 'lucide-react'
 import { ClienteCombobox } from './ClienteCombobox'
 import { SIGNER_ROLES, type SignerRow } from '@/lib/contract-signers'
 import type { ClientInfo, SignatarioNovo } from './contrato-form-types'
@@ -168,6 +168,13 @@ export function SignatariosSectionFields({
   const nomeSignatario = (s: SignerRow) =>
     s.profiles?.name || clientes.find((c) => c.id === s.profile_id)?.nome || '—'
 
+  // Aviso de testemunhas vazias: só na guia (não na seção compacta), e apenas
+  // quando NENHUMA testemunha tem nome preenchido (contratos com testemunha
+  // nos campos testemunha_* não mostram nada).
+  const temTestemunha = !!(
+    form.testemunha_contratante_nome?.trim() || form.testemunha_contratada_nome?.trim()
+  )
+
   return (
     <div className="space-y-4">
       <div className="space-y-2">
@@ -298,10 +305,25 @@ export function SignatariosSectionFields({
         <div className="space-y-2 pt-2 border-t">
           <Label>Testemunhas do Contrato</Label>
           {!compacta && (
-            <p className="text-sm text-muted-foreground">
-              Opcional. Entram no documento após as partes, com assinatura de testemunha na
-              Autentique.
-            </p>
+            <>
+              <p className="text-sm text-muted-foreground">
+                Opcional. Entram no documento após as partes, com assinatura de testemunha na
+                Autentique.
+              </p>
+              {!temTestemunha && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Nenhuma testemunha informada. O contrato será enviado à Autentique apenas com as
+                    partes (Contratante/Contratada) — preencha o nome e o e-mail das testemunhas
+                    abaixo para incluí-las na assinatura.
+                  </span>
+                </div>
+              )}
+            </>
           )}
           <TestemunhaCampos
             titulo="Testemunha da CONTRATANTE"

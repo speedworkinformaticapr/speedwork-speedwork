@@ -6,6 +6,8 @@ export interface AutentiqueCreateResult {
   ok: boolean
   public_id: string
   name: string
+  /** Quantidade de e-mails de assinatura que falharam no envio (edge function). */
+  emails_falha?: number
 }
 
 /** Tipos de documento suportados pelo fluxo de assinatura. */

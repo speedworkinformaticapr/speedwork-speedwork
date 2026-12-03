@@ -55,6 +55,8 @@ import {
 import { fetchSigners, saveSigners, type SignerRow } from '@/lib/contract-signers'
 import { ContratoEditorGuias } from '@/components/contracts/ContratoEditorGuias'
 import { ModeloContratoSeletor } from './components/ModeloContratoSeletor'
+import { criarDocumentoAutentique, resumirErroIntegracao } from '@/services/autentique'
+import { ETAPAS_INTEGRACAO, registrarLogIntegracao } from '@/lib/integration-logs'
 
 export default function AdminContratoForm() {
   const { id } = useParams()
@@ -534,16 +536,92 @@ export default function AdminContratoForm() {
   /** Etapa 2 do fluxo: envia o contrato para assinatura na Autentique. */
   const handleColetarAssinaturas = async () => {
     setColetando(true)
+    const flowType = 'contrato_assinaturas' as const
+    // Grava a etapa (sucesso/falha) em integration_logs — o log falha em
+    // silêncio, nunca quebra o fluxo principal.
+    const logEtapa = async (
+      step: string,
+      status: 'sucesso' | 'falha',
+      cid: string | null,
+      errorMessage?: string | null,
+    ) => registrarLogIntegracao({ contractId: cid, flowType, step, status, errorMessage })
+    // Controla até onde o fluxo chegou: evita log duplicado de resultado na falha.
+    let chamadaOk = false
+    let salvoId: string | null = null
     try {
-      const texto =
-        contentEditada || content ? content : contractConteudoParaHtml(await gerarConteudoV6())
-      if (!texto) return
-      const salvoId = await persistContrato(CONTRACT_STATUS.CRIADO, texto)
-      if (!salvoId) return
-      const { error } = await supabase.functions.invoke('autentique-create-document', {
-        body: { contract_id: salvoId, document_type: 'contrato', content: texto },
-      })
-      if (error) throw new Error(error.message)
+      // Etapa 1: montagem do documento (gera o V6 quando ainda não há conteúdo).
+      let texto = ''
+      try {
+        texto =
+          contentEditada || content ? content : contractConteudoParaHtml(await gerarConteudoV6())
+      } catch (e) {
+        await logEtapa(
+          ETAPAS_INTEGRACAO.montagemDocumento,
+          'falha',
+          contractId,
+          resumirErroIntegracao(e),
+        )
+        throw e
+      }
+      if (!texto) {
+        await logEtapa(
+          ETAPAS_INTEGRACAO.montagemDocumento,
+          'falha',
+          contractId,
+          'Conteúdo do contrato vazio',
+        )
+        throw new Error('Gere o contrato antes de coletar assinaturas')
+      }
+      await logEtapa(ETAPAS_INTEGRACAO.montagemDocumento, 'sucesso', contractId)
+
+      // Etapa 2: persistência do contrato e dos signatários (status CRIADO).
+      salvoId = await persistContrato(CONTRACT_STATUS.CRIADO, texto)
+      if (!salvoId) {
+        await logEtapa(
+          ETAPAS_INTEGRACAO.gravacaoSignatarios,
+          'falha',
+          contractId,
+          'Falha ao salvar contrato/signatários',
+        )
+        throw new Error('Falha ao salvar o contrato antes do envio')
+      }
+      await logEtapa(ETAPAS_INTEGRACAO.gravacaoSignatarios, 'sucesso', salvoId)
+
+      // Etapa 3: chamada à Autentique (a edge monta o documento a partir do
+      // contract_id — o payload NÃO leva o content gigante).
+      let resultado: Awaited<ReturnType<typeof criarDocumentoAutentique>>
+      try {
+        resultado = await criarDocumentoAutentique(salvoId, 'contrato')
+      } catch (e) {
+        await logEtapa(
+          ETAPAS_INTEGRACAO.chamadaAutentique,
+          'falha',
+          salvoId,
+          resumirErroIntegracao(e),
+        )
+        throw e
+      }
+      await logEtapa(ETAPAS_INTEGRACAO.chamadaAutentique, 'sucesso', salvoId)
+      chamadaOk = true
+
+      // Etapa 4: resultado da integração (documento criado e amarrado).
+      await logEtapa(
+        ETAPAS_INTEGRACAO.resultadoIntegracao,
+        'sucesso',
+        salvoId,
+        `Documento ${resultado.name} (public_id ${resultado.public_id}) criado na Autentique`,
+      )
+
+      // Etapa 5: e-mails — enviados server-side pela edge (send-email); o
+      // resultado real vem na resposta (emails_falha).
+      const falhaEmails = resultado.emails_falha ?? 0
+      await logEtapa(
+        ETAPAS_INTEGRACAO.envioEmails,
+        falhaEmails > 0 ? 'falha' : 'sucesso',
+        salvoId,
+        falhaEmails > 0 ? `${falhaEmails} e-mail(s) de assinatura não enviado(s)` : null,
+      )
+
       // Integração com a Autentique concluída: o botão fica desabilitado e
       // PERMANECE desabilitado (a tela sai para a listagem).
       setAssinaturasEnviadas(true)
@@ -552,10 +630,17 @@ export default function AdminContratoForm() {
         description: 'Os signatários receberão o e-mail com o link de assinatura da Autentique.',
       })
       navigate('/admin/commercial/contratos')
-    } catch (e: any) {
+    } catch (e) {
+      // Falha: resultado_integracao em falha SOMENTE quando o documento já
+      // tinha sido criado (depois da chamada ok) — as etapas anteriores já
+      // gravaram o próprio log de falha.
+      const msg = resumirErroIntegracao(e)
+      if (chamadaOk) {
+        await logEtapa(ETAPAS_INTEGRACAO.resultadoIntegracao, 'falha', salvoId, msg)
+      }
       toast({
         title: 'Erro ao coletar assinaturas',
-        description: e?.message || 'Tente novamente',
+        description: msg || 'Tente novamente',
         variant: 'destructive',
       })
     } finally {
