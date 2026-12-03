@@ -408,11 +408,7 @@ Deno.serve(async (req) => {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
     }
-    await logStep(
-      'resultado_integracao',
-      'sucesso',
-      `Documento ${doc.name} (public_id ${doc.public_id})`,
-    )
+    await logStep('resultado_integracao', 'sucesso', `Documento ${doc.name} (id ${doc.id})`)
 
     // ===== Persistência por tipo de documento =====
     // contrato: contract_signers + autentique_public_id em contratos
@@ -471,7 +467,7 @@ Deno.serve(async (req) => {
         await supabaseAdmin
           .from('contract_signers')
           .update({
-            autentique_public_id: doc.public_id,
+            autentique_public_id: doc.id,
             autentique_signature_id: sig?.public_id || null,
             signature_url: sig?.link?.short_link || null,
           })
@@ -482,11 +478,11 @@ Deno.serve(async (req) => {
       await supabaseAdmin
         .from('contratos')
         .update({
-          autentique_public_id: doc.public_id,
+          autentique_public_id: doc.id,
           pending_autentique_docs: {
             docs: [
               {
-                public_id: doc.public_id,
+                public_id: doc.id,
                 name: doc.name,
                 document_type,
                 created_at: new Date().toISOString(),
@@ -570,7 +566,7 @@ Deno.serve(async (req) => {
         await supabaseAdmin
           .from('contract_signers')
           .update({
-            autentique_public_id: doc.public_id,
+            autentique_public_id: doc.id,
             autentique_signature_id: sig?.public_id || null,
             signature_url: sig?.link?.short_link || null,
           })
@@ -612,7 +608,7 @@ Deno.serve(async (req) => {
         {
           contract_id,
           document_type,
-          autentique_public_id: doc.public_id,
+          autentique_public_id: doc.id,
           status: 'pendente',
         },
         { onConflict: 'contract_id,document_type' },
@@ -622,7 +618,7 @@ Deno.serve(async (req) => {
     return new Response(
       JSON.stringify({
         ok: true,
-        public_id: doc.public_id,
+        public_id: doc.id,
         name: doc.name,
         emails_falha: emailsFalhaCount,
       }),

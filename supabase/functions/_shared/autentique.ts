@@ -11,12 +11,12 @@ export interface AutentiqueSignerInput {
   configs?: { cpf?: string }
 }
 
-/** Resposta da Autentique usa snake_case (public_id, short_link). */
+/** Resposta da Autentique usa snake_case. public_id existe APENAS em
+ * signatures[] (nível do signatário) — no Document o identificador é id. */
 export interface AutentiqueMutationResult {
   data?: {
     createDocument?: {
       id: string
-      public_id: string
       name: string
       signatures: {
         public_id?: string
@@ -78,8 +78,8 @@ export function montarOperationsCreateDocument(
   const sandboxArg = sandbox ? 'sandbox: true, ' : ''
   const query = `mutation CreateDocument($document: DocumentInput!, $signers: [SignerInput!]!, $file: Upload!) {
     createDocument(${sandboxArg}document: $document, signers: $signers, file: $file) {
-      id public_id name refusable sortable created_at
-      signatures { public_id name email created_at action { name } link { short_link } }
+      id name refusable sortable created_at
+      signatures { public_id name email created_at action { name } link { short_link } user { id name email } }
     }
   }`
   return JSON.stringify({
@@ -97,9 +97,11 @@ export function montarOperationsCreateDocument(
  * graphql-multipart-request-spec): operations (query+variables com file: null),
  * map ({"file": ["variables.file"]}) e o campo "file" com o binário — é a única
  * forma documentada para createDocument; JSON puro com file null devolve 500.
- * A mutation usa o selection set snake_case da doc oficial (public_id,
- * link.short_link) e o modo sandbox é ARGUMENTO de createDocument (não
- * existe campo sandbox em DocumentInput — enviá-lo causa HTTP 500 genérico).
+ * A mutation usa o selection set EXATO da doc oficial (id no Document;
+ * public_id/link.short_link apenas dentro de signatures[]) e o modo sandbox é
+ * ARGUMENTO de createDocument (não existe campo sandbox em DocumentInput —
+ * enviá-lo causa HTTP 500 genérico; public_id no nível do Document causa
+ * "Cannot query field \"public_id\" on type \"Document\"").
  * Signer actions: SIGN / SIGN_AS_A_WITNESS. Em caso de erro devolve o status,
  * o corpo (truncado) da Autentique e o corpo EXATO enviado (operations —
  * query + variables, sem o binário do PDF) para o log de integração.
