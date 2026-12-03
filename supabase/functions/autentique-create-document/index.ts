@@ -8,6 +8,8 @@ import {
   autentiqueCreateDocument,
   cleanDoc,
   findSignerByDocument,
+  montarOperationsCreateDocument,
+  nomeArquivoPdf,
   type AutentiqueMutationResult,
   type AutentiqueSignerInput,
 } from '../_shared/autentique.ts'
@@ -353,23 +355,36 @@ Deno.serve(async (req) => {
     const pdfBytes = construirPdfTexto(docName, text)
     // Total de e-mails de assinatura que falharam (informado ao frontend no response).
     let emailsFalhaCount = 0
-    // Log do resumo do payload ANTES da chamada — o que exatamente vai para a
-    // Autentique (o "Server Error" dela é quase sempre payload malformado).
+    // Log do payload EXATO ANTES da chamada: operations completas (query +
+    // variables, sem o binário do PDF) + nome/tamanho/primeiros bytes do arquivo.
+    const operations = montarOperationsCreateDocument(docName, signers, false)
+    const pdfHead = Array.from(pdfBytes.slice(0, 8))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join(' ')
     await logStep(
       'chamada_autentique',
       'sucesso',
-      `formato=multipart; payload=${pdfBytes.length}B; signers=${signers.length} [${signers.map((s) => s.action).join(', ')}]; doc="${docName.slice(0, 60)}"`,
+      `formato=multipart; operations=${operations}; arquivo="${nomeArquivoPdf(docName)}"; bytes=${pdfBytes.length}; head=${pdfHead}`,
     )
     const {
       result: res,
       httpStatus,
       errorBody,
+      respostaCompleta,
+      operationsEnviadas,
     } = await autentiqueCreateDocument(apiKey, docName, signers, pdfBytes, false)
     if (httpStatus || !res) {
-      // Log de falha com o status HTTP e o corpo da resposta truncado a ~200
-      // chars (o corpo em errorBody já vem truncado a 200 pela shared).
+      // Log de falha com o status HTTP, o corpo COMPLETO da resposta da
+      // Autentique e o corpo EXATO enviado (operations) — essenciais para
+      // diagnosticar contra a resposta real.
       const msg = errorBody || `Autentique HTTP ${httpStatus}: sem corpo`
-      await logStep('chamada_autentique', 'falha', msg.slice(0, 200))
+      await logStep('chamada_autentique', 'falha', msg)
+      if (respostaCompleta) {
+        await logStep('resultado_integracao', 'falha', `resposta=${respostaCompleta}`)
+      }
+      if (operationsEnviadas) {
+        await logStep('resultado_integracao', 'falha', `operations_enviadas=${operationsEnviadas}`)
+      }
       await logStep('resultado_integracao', 'falha', msg)
       return new Response(JSON.stringify({ error: msg }), {
         status: 502,

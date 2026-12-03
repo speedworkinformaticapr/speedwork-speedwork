@@ -56,24 +56,23 @@ export async function autentiqueGraphQL<T = AutentiqueMutationResult>(
   return (await res.json()) as T
 }
 
-/**
- * Cria um documento na Autentique enviando o PDF via multipart (spec
- * graphql-multipart-request-spec): operations (query+variables com file: null),
- * map ({"file": ["variables.file"]}) e o campo "file" com o binário — é a única
- * forma documentada para createDocument; JSON puro com file null devolve 500.
- * A mutation usa o selection set snake_case da doc oficial (public_id,
- * link.short_link) e o modo sandbox é ARGUMENTO de createDocument (não
- * existe campo sandbox em DocumentInput — enviá-lo causa HTTP 500 genérico).
- * Signer actions: SIGN / SIGN_AS_A_WITNESS. Em caso de erro HTTP devolve o
- * status e o corpo (truncado) da Autentique para o log de integração.
- */
-export async function autentiqueCreateDocument(
-  apiKey: string,
+/** Nome do arquivo enviado no multipart (sanitizado, sem caracteres especiais). */
+export function nomeArquivoPdf(documentName: string): string {
+  return `${
+    documentName
+      .replace(/[^\p{L}\p{N} -]/gu, '')
+      .trim()
+      .slice(0, 80) || 'documento'
+  }.pdf`
+}
+
+/** Monta o corpo EXATO do campo "operations" do multipart (query + variables,
+ * sem o binário do PDF) — usado pela chamada e pelo log de integração. */
+export function montarOperationsCreateDocument(
   documentName: string,
   signers: AutentiqueSignerInput[],
-  pdf: Uint8Array,
   sandbox: boolean,
-): Promise<{ result?: AutentiqueMutationResult; httpStatus?: number; errorBody?: string }> {
+): string {
   // sandbox é ARGUMENTO da mutation (createDocument(sandbox: ...) — campo
   // sandbox NÃO existe em DocumentInput; enviá-lo causa HTTP 500 genérico).
   const sandboxArg = sandbox ? 'sandbox: true, ' : ''
@@ -83,8 +82,7 @@ export async function autentiqueCreateDocument(
       signatures { public_id name email created_at action { name } link { short_link } }
     }
   }`
-  // variables.file é null no operations; o binário entra no campo "file" do map.
-  const operations = JSON.stringify({
+  return JSON.stringify({
     query,
     variables: {
       document: { name: documentName },
@@ -92,6 +90,34 @@ export async function autentiqueCreateDocument(
       file: null,
     },
   })
+}
+
+/**
+ * Cria um documento na Autentique enviando o PDF via multipart (spec
+ * graphql-multipart-request-spec): operations (query+variables com file: null),
+ * map ({"file": ["variables.file"]}) e o campo "file" com o binário — é a única
+ * forma documentada para createDocument; JSON puro com file null devolve 500.
+ * A mutation usa o selection set snake_case da doc oficial (public_id,
+ * link.short_link) e o modo sandbox é ARGUMENTO de createDocument (não
+ * existe campo sandbox em DocumentInput — enviá-lo causa HTTP 500 genérico).
+ * Signer actions: SIGN / SIGN_AS_A_WITNESS. Em caso de erro devolve o status,
+ * o corpo (truncado) da Autentique e o corpo EXATO enviado (operations —
+ * query + variables, sem o binário do PDF) para o log de integração.
+ */
+export async function autentiqueCreateDocument(
+  apiKey: string,
+  documentName: string,
+  signers: AutentiqueSignerInput[],
+  pdf: Uint8Array,
+  sandbox: boolean,
+): Promise<{
+  result?: AutentiqueMutationResult
+  httpStatus?: number
+  errorBody?: string
+  respostaCompleta?: string
+  operationsEnviadas?: string
+}> {
+  const operations = montarOperationsCreateDocument(documentName, signers, sandbox)
   const map = JSON.stringify({ file: ['variables.file'] })
 
   const form = new FormData()
@@ -100,12 +126,7 @@ export async function autentiqueCreateDocument(
   form.append(
     'file',
     new Blob([pdf as BlobPart], { type: 'application/pdf' }),
-    `${
-      documentName
-        .replace(/[^\p{L}\p{N} -]/gu, '')
-        .trim()
-        .slice(0, 80) || 'documento'
-    }.pdf`,
+    nomeArquivoPdf(documentName),
   )
 
   const res = await fetch(AUTENTIQUE_API_URL, {
@@ -116,40 +137,59 @@ export async function autentiqueCreateDocument(
   const text = await res.text().catch(() => '')
   if (!res.ok) {
     // O "Server Error" da Autentique quase sempre é payload malformado —
-    // preservar status + corpo (truncado) para o log de integração.
+    // preservar status + corpo (truncado), o corpo COMPLETO da resposta e as
+    // operations enviadas para o log de integração.
     return {
       httpStatus: res.status,
       errorBody: `Autentique HTTP ${res.status}: ${text.slice(0, 200) || 'sem corpo'}`,
+      respostaCompleta: text.slice(0, 4000) || 'sem corpo',
+      operationsEnviadas: operations,
     }
   }
   try {
-    return { result: JSON.parse(text) as AutentiqueMutationResult }
+    return { result: JSON.parse(text) as AutentiqueMutationResult, operationsEnviadas: operations }
   } catch {
-    return { httpStatus: res.status, errorBody: `Autentique HTTP ${res.status}: resposta não-JSON` }
+    return {
+      httpStatus: res.status,
+      errorBody: `Autentique HTTP ${res.status}: resposta não-JSON`,
+      respostaCompleta: text.slice(0, 4000) || 'sem corpo',
+      operationsEnviadas: operations,
+    }
   }
 }
 
-/** Busca signatário existente na Autentique por CPF/CNPJ (evita duplicidade). */
+/**
+ * Busca signatário existente na Autentique por CPF/CNPJ (evita duplicidade).
+ * NUNCA lança: qualquer falha (HTTP 500 "Server Error", erro GraphQL, rede)
+ * devolve null e a criação segue com configs.cpf — que identifica o signatário
+ * na plataforma. O filtro legado docs:{number} não é mais aceito pela API v2
+ * (devolve HTTP 500 genérico) e era lançado aqui, matando o fluxo ANTES do
+ * upload do documento — causa do "Autentique HTTP 500" no Coletar Assinaturas.
+ */
 export async function findSignerByDocument(
   apiKey: string,
   docNumber: string,
 ): Promise<{ id: string; name?: string } | null> {
   const number = cleanDoc(docNumber)
   if (!number) return null
-  const res = await autentiqueGraphQL<{
-    data?: { signers?: { nodes?: { id: string; name?: string }[] } }
-    errors?: { message: string }[]
-  }>(
-    apiKey,
-    `query ($where: SignerWhereInput) {
-      signers(where: $where, limit: 1) {
-        nodes { id name }
-      }
-    }`,
-    { where: { docs: { number } } },
-  )
-  if (res.errors?.length) return null
-  return res.data?.signers?.nodes?.[0] || null
+  try {
+    const res = await autentiqueGraphQL<{
+      data?: { signers?: { nodes?: { id: string; name?: string }[] } }
+      errors?: { message: string }[]
+    }>(
+      apiKey,
+      `query ($where: SignerWhereInput) {
+        signers(where: $where, limit: 1) {
+          nodes { id name }
+        }
+      }`,
+      { where: { docs: { number } } },
+    )
+    if (res.errors?.length) return null
+    return res.data?.signers?.nodes?.[0] || null
+  } catch {
+    return null
+  }
 }
 
 export function cleanDoc(doc: string | null | undefined): string {
