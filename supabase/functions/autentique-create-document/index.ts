@@ -231,7 +231,9 @@ Deno.serve(async (req) => {
       if (doc) {
         const existente = await findSignerByDocument(apiKey, doc)
         if (existente) return { id: existente.id, action: 'SIGN' as const }
-        return { action: 'SIGN' as const, name: nome, email, docs: [{ number: doc }] }
+        // Formato vigente do SignerInput: CPF vai em configs.cpf (campo
+        // docs:[{number}] não existe mais — causa HTTP 500 genérico).
+        return { action: 'SIGN' as const, name: nome, email, configs: { cpf: doc } }
       }
       // Sem CPF/CNPJ: cria signatário novo identificado por nome + e-mail.
       return { action: 'SIGN' as const, name: nome, email }
@@ -303,7 +305,7 @@ Deno.serve(async (req) => {
             action: 'SIGN_AS_A_WITNESS' as const,
             name: nomeLimpo,
             email: email || undefined,
-            docs: [{ number: doc }],
+            configs: { cpf: doc },
           }
         : { action: 'SIGN_AS_A_WITNESS' as const, name: nomeLimpo, email: email || undefined }
       return {
@@ -394,7 +396,7 @@ Deno.serve(async (req) => {
     await logStep(
       'resultado_integracao',
       'sucesso',
-      `Documento ${doc.name} (public_id ${doc.publicId})`,
+      `Documento ${doc.name} (public_id ${doc.public_id})`,
     )
 
     // ===== Persistência por tipo de documento =====
@@ -454,9 +456,9 @@ Deno.serve(async (req) => {
         await supabaseAdmin
           .from('contract_signers')
           .update({
-            autentique_public_id: doc.publicId,
-            autentique_signature_id: sig?.publicId || null,
-            signature_url: sig?.link?.shortLink || null,
+            autentique_public_id: doc.public_id,
+            autentique_signature_id: sig?.public_id || null,
+            signature_url: sig?.link?.short_link || null,
           })
           .eq('id', row.id)
       }
@@ -465,11 +467,11 @@ Deno.serve(async (req) => {
       await supabaseAdmin
         .from('contratos')
         .update({
-          autentique_public_id: doc.publicId,
+          autentique_public_id: doc.public_id,
           pending_autentique_docs: {
             docs: [
               {
-                public_id: doc.publicId,
+                public_id: doc.public_id,
                 name: doc.name,
                 document_type,
                 created_at: new Date().toISOString(),
@@ -504,7 +506,7 @@ Deno.serve(async (req) => {
         const falha = await enviarEmailAssinatura(supabaseAdmin, doc.name, {
           email,
           nome: nomeDestinatario,
-          link: updates[idx]?.link?.shortLink,
+          link: updates[idx]?.link?.short_link,
         })
         if (falha) emailsFalha.push(falha)
       }
@@ -553,9 +555,9 @@ Deno.serve(async (req) => {
         await supabaseAdmin
           .from('contract_signers')
           .update({
-            autentique_public_id: doc.publicId,
-            autentique_signature_id: sig?.publicId || null,
-            signature_url: sig?.link?.shortLink || null,
+            autentique_public_id: doc.public_id,
+            autentique_signature_id: sig?.public_id || null,
+            signature_url: sig?.link?.short_link || null,
           })
           .eq('id', rows[i].id)
       }
@@ -578,7 +580,7 @@ Deno.serve(async (req) => {
         const falha = await enviarEmailAssinatura(supabaseAdmin, doc.name, {
           email,
           nome: p.name,
-          link: updates[i]?.link?.shortLink,
+          link: updates[i]?.link?.short_link,
         })
         if (falha) emailsFalha.push(falha)
       }
@@ -595,7 +597,7 @@ Deno.serve(async (req) => {
         {
           contract_id,
           document_type,
-          autentique_public_id: doc.publicId,
+          autentique_public_id: doc.public_id,
           status: 'pendente',
         },
         { onConflict: 'contract_id,document_type' },
@@ -605,7 +607,7 @@ Deno.serve(async (req) => {
     return new Response(
       JSON.stringify({
         ok: true,
-        public_id: doc.publicId,
+        public_id: doc.public_id,
         name: doc.name,
         emails_falha: emailsFalhaCount,
       }),

@@ -61,9 +61,11 @@ export async function autentiqueGraphQL<T = AutentiqueMutationResult>(
  * graphql-multipart-request-spec): operations (query+variables com file: null),
  * map ({"file": ["variables.file"]}) e o campo "file" com o binário — é a única
  * forma documentada para createDocument; JSON puro com file null devolve 500.
- * A mutation usa campos camelCase (publicId) e signer actions SIGN /
- * SIGN_AS_A_WITNESS. Em caso de erro HTTP devolve o status e o corpo
- * (truncado) da Autentique para o log de integração.
+ * A mutation usa o selection set snake_case da doc oficial (public_id,
+ * link.short_link) e o modo sandbox é ARGUMENTO de createDocument (não
+ * existe campo sandbox em DocumentInput — enviá-lo causa HTTP 500 genérico).
+ * Signer actions: SIGN / SIGN_AS_A_WITNESS. Em caso de erro HTTP devolve o
+ * status e o corpo (truncado) da Autentique para o log de integração.
  */
 export async function autentiqueCreateDocument(
   apiKey: string,
@@ -72,17 +74,20 @@ export async function autentiqueCreateDocument(
   pdf: Uint8Array,
   sandbox: boolean,
 ): Promise<{ result?: AutentiqueMutationResult; httpStatus?: number; errorBody?: string }> {
+  // sandbox é ARGUMENTO da mutation (createDocument(sandbox: ...) — campo
+  // sandbox NÃO existe em DocumentInput; enviá-lo causa HTTP 500 genérico).
+  const sandboxArg = sandbox ? 'sandbox: true, ' : ''
   const query = `mutation CreateDocument($document: DocumentInput!, $signers: [SignerInput!]!, $file: Upload!) {
-    createDocument(document: $document, signers: $signers, file: $file) {
-      id publicId name refusable sortable created_at
-      signatures { publicId name email created_at action { name } link { shortLink } }
+    createDocument(${sandboxArg}document: $document, signers: $signers, file: $file) {
+      id public_id name refusable sortable created_at
+      signatures { public_id name email created_at action { name } link { short_link } }
     }
   }`
   // variables.file é null no operations; o binário entra no campo "file" do map.
   const operations = JSON.stringify({
     query,
     variables: {
-      document: { name: documentName, ...(sandbox ? { sandbox: true } : {}) },
+      document: { name: documentName },
       signers,
       file: null,
     },
