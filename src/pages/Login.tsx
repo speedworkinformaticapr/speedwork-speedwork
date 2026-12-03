@@ -262,15 +262,15 @@ export default function Login() {
             {systemData?.login_title || systemData?.platform_name || 'Speedwork'} <br />
             <span className="text-blue-400">{systemData?.login_subtitle || 'Soluções em TI'}</span>
           </h1>
-          <p className="text-zinc-400 text-lg max-w-md mt-4">
+          <div className="text-zinc-400 text-lg max-w-md mt-4">
             {systemData?.slogan ||
               'Tecnologia, inovação e inteligência para transformar o seu negócio.'}
-          </p>
+          </div>
           {systemData?.login_impact_text && (
             <div className="mt-6 border-l-4 border-blue-400 pl-4 py-2 max-w-md">
-              <p className="text-white text-base italic leading-relaxed">
+              <div className="text-white text-base italic leading-relaxed">
                 {systemData.login_impact_text}
-              </p>
+              </div>
             </div>
           )}
         </div>
@@ -307,7 +307,7 @@ export default function Login() {
           <div className="animate-fade-in-up">
             <div className="space-y-2 text-center lg:text-left mb-8">
               <h2 className="text-3xl font-bold tracking-tight">Bem-vindo de volta</h2>
-              <p className="text-muted-foreground">Acesse sua conta para continuar</p>
+              <div className="text-muted-foreground">Acesse sua conta para continuar</div>
             </div>
 
             <form onSubmit={handleLogin} className="space-y-6">
@@ -394,12 +394,12 @@ export default function Login() {
             </div>
 
             <div className="text-center text-sm mt-8">
-              <p className="text-muted-foreground">
+              <div className="text-muted-foreground">
                 Não tem uma conta?{' '}
                 <Link to="/register" className="text-primary hover:underline font-medium">
                   Cadastre-se
                 </Link>
-              </p>
+              </div>
             </div>
           </div>
         </div>
