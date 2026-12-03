@@ -5,26 +5,17 @@
 // AUTENTIQUE_API_KEY — nunca no banco nem no frontend.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import {
-  autentiqueGraphQL,
+  autentiqueCreateDocument,
   cleanDoc,
   findSignerByDocument,
   type AutentiqueMutationResult,
   type AutentiqueSignerInput,
 } from '../_shared/autentique.ts'
+import { construirPdfTexto } from '../_shared/pdf-minimo.ts'
 import { requireAdmin } from '../_shared/auth.ts'
+import { enviarEmailAssinatura } from '../_shared/email-assinatura.ts'
 
 const SYSTEM_DATA_ID = '00000000-0000-0000-0000-000000000001'
-
-const CREATE_DOCUMENT_MUTATION = `
-  mutation CreateDocument($document: DocumentInput!, $signers: [SignerInput!]!) {
-    createDocument(document: $document, signers: $signers) {
-      id
-      publicId
-      name
-      signatures { publicId status link { shortLink } }
-    }
-  }
-`
 
 function htmlToPlainText(html: string): string {
   return html
@@ -209,7 +200,29 @@ Deno.serve(async (req) => {
             ? `Termo Aditivo Nº ${aditivo?.additive_number || ''} — ${contrato.numero_contrato}`
             : `Termo de Responsabilidade — ${contrato.numero_contrato}`)
 
-    const contractUrl = `${Deno.env.get('SUPABASE_URL')}/rest/v1/contratos?id=eq.${contract_id}`
+    /** Content do banco (contratos.content / contract_additives.content) quando
+     * o request não o trouxe (fluxo principal — o frontend não o envia). */
+    const carregarContentDoBanco = async (): Promise<string | null> => {
+      try {
+        if (document_type === 'aditivo') {
+          const { data } = await supabase
+            .from('contract_additives')
+            .select('content')
+            .eq('id', additive_id)
+            .single()
+          return data?.content || null
+        }
+        const { data } = await supabase
+          .from('contratos')
+          .select('content')
+          .eq('id', contract_id)
+          .single()
+        return data?.content || null
+      } catch (e) {
+        console.warn('autentique-create-document: falha ao carregar content do banco', e)
+        return null
+      }
+    }
 
     // ===== Signatários na ordem CONTRATADA (1) → CONTRATANTE (2) =====
     // 1) CONTRATADA: dados de system_data.integrations (busca signatário por CPF/CNPJ
@@ -324,30 +337,43 @@ Deno.serve(async (req) => {
     }[]
 
     // Quantidade de assinaturas de PARTES no array enviado à Autentique — as
-    // testemunhas vêm depois, então a assinatura delas é updates[partesCount + j].
+    // testemunhas vêm depois (order_index 100/101), então updates[partesCount+j].
     const partesCount = signers.length
     for (const t of testemunhasDef) {
       signers.push(t.signer)
     }
 
     // ===== Criação do documento =====
-    // O PDF do documento é o conteúdo do contrato/termo (texto simples a partir do HTML).
-    const text = htmlToPlainText(content || docName)
+    // O conteúdo vem do banco (persistContrato grava antes da chamada) ou do
+    // corpo pequeno do request (termos de cancelamento/responsabilidade,
+    // aditivos). O PDF é gerado aqui e enviado multipart à Autentique.
+    const text = htmlToPlainText(content || (await carregarContentDoBanco()) || docName)
+    const pdfBytes = construirPdfTexto(docName, text)
     // Total de e-mails de assinatura que falharam (informado ao frontend no response).
     let emailsFalhaCount = 0
-    await logStep('chamada_autentique', 'sucesso')
-    const res = await autentiqueGraphQL<AutentiqueMutationResult>(
-      apiKey,
-      CREATE_DOCUMENT_MUTATION,
-      {
-        document: {
-          name: docName,
-          url: contractUrl,
-        },
-        signers,
-      },
+    // Log do resumo do payload ANTES da chamada — o que exatamente vai para a
+    // Autentique (o "Server Error" dela é quase sempre payload malformado).
+    await logStep(
+      'chamada_autentique',
+      'sucesso',
+      `formato=multipart; payload=${pdfBytes.length}B; signers=${signers.length} [${signers.map((s) => s.action).join(', ')}]; doc="${docName.slice(0, 60)}"`,
     )
-
+    const {
+      result: res,
+      httpStatus,
+      errorBody,
+    } = await autentiqueCreateDocument(apiKey, docName, signers, pdfBytes, false)
+    if (httpStatus || !res) {
+      // Log de falha com o status HTTP e o corpo da resposta truncado a ~200
+      // chars (o corpo em errorBody já vem truncado a 200 pela shared).
+      const msg = errorBody || `Autentique HTTP ${httpStatus}: sem corpo`
+      await logStep('chamada_autentique', 'falha', msg.slice(0, 200))
+      await logStep('resultado_integracao', 'falha', msg)
+      return new Response(JSON.stringify({ error: msg }), {
+        status: 502,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
     if (res.errors?.length) {
       const msg = `Autentique: ${res.errors.map((e) => e.message).join('; ')}`
       await logStep('resultado_integracao', 'falha', msg)
@@ -394,9 +420,12 @@ Deno.serve(async (req) => {
         if (insTError) throw insTError
       }
 
-      // Persiste public_id/signature_id nas linhas de signatários em ordem
-      // (com o perfil, para o envio dos e-mails de assinatura). Somente as
-      // linhas do CONTRATO — as do aditivo têm contract_additive_id.
+      // Persiste public_id/signature_id nas linhas de signatários. Somente as
+      // linhas do CONTRATO — as do aditivo têm contract_additive_id. O array
+      // `signatures` da Autentique está na MESMA ordem do array `signers`
+      // enviado: para parear corretamente (as testemunhas têm order_index
+      // 100/101, acima das partes), alinhamos por ordem de envio, contando as
+      // assinaturas de testemunha a partir de partesCount.
       const { data: rows } = await supabaseAdmin
         .from('contract_signers')
         .select('id, order_index, profile_id, profiles(name, email)')
@@ -408,8 +437,20 @@ Deno.serve(async (req) => {
       // order_index → dados vindos dos campos testemunha_* do contrato.
       const testemunhaPorOrdem = new Map(testemunhasDef.map((t) => [t.row.order_index, t.row]))
 
-      for (let i = 0; i < (rows || []).length; i++) {
-        const sig = updates[i]
+      // updates[0..partesCount-1] = partes; updates[partesCount+j] = testemunha j
+      // (em testemunhasDef, que segue a mesma ordem do array enviado).
+      const ordemRows = (rows || []) as any[]
+      for (let i = 0; i < ordemRows.length; i++) {
+        const row = ordemRows[i]
+        const ehTestemunha = row.profile_id == null && testemunhaPorOrdem.has(row.order_index)
+        const idx = ehTestemunha
+          ? partesCount + testemunhasDef.findIndex((t) => t.row.order_index === row.order_index)
+          : ordemRows.filter(
+              (r) =>
+                !(r.profile_id == null && testemunhaPorOrdem.has(r.order_index)) &&
+                ordemRows.indexOf(r) < i,
+            ).length
+        const sig = updates[idx]
         await supabaseAdmin
           .from('contract_signers')
           .update({
@@ -417,7 +458,7 @@ Deno.serve(async (req) => {
             autentique_signature_id: sig?.publicId || null,
             signature_url: sig?.link?.shortLink || null,
           })
-          .eq('id', (rows || [])[i].id)
+          .eq('id', row.id)
       }
 
       // Etapas 2–3 do fluxo: amarração para o webhook + status ASSINATURAS.
@@ -441,28 +482,31 @@ Deno.serve(async (req) => {
 
       // E-mails com o link de assinatura para cada signatário da guia
       // (falha de envio não desfaz a coleta — loga e segue). Testemunha (sem
-      // perfil): e-mail e nome vêm dos campos testemunha_* do contrato.
+      // perfil): e-mail e nome vêm dos campos testemunha_* do contrato —
+      // mesmo pareamento por índice de envio do loop de updates acima.
       const emailsFalha: string[] = []
-      for (let i = 0; i < (rows || []).length; i++) {
-        const link = updates[i]?.link?.shortLink
-        if (!link) continue
-        const row: any = (rows || [])[i] as any
+      for (let i = 0; i < ordemRows.length; i++) {
+        const row = ordemRows[i] as any
         const p = row.profiles || {}
         const t = row.profile_id == null ? testemunhaPorOrdem.get(row.order_index) : undefined
         const email = t
           ? t.email
           : p.email || (row.profile_id === (cliente as any)?.id ? (cliente as any)?.email : null)
         const nomeDestinatario = p.name || t?.nome || ''
-        if (!email) continue
-        const { error: sendErr } = await supabaseAdmin.functions.invoke('send-email', {
-          body: {
-            type: 'custom',
-            email,
-            subject: `Assinatura pendente — ${doc.name}`,
-            html: `<p>Olá <strong>${nomeDestinatario}</strong>,</p><p>Você tem um documento para assinar: <strong>${doc.name}</strong>.</p><p>Acesse o link da Autentique para assinar:</p><p style="text-align:center;margin:24px 0;"><a href="${link}" style="background-color:#4f46e5;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold;">Assinar documento</a></p><p>Se o botão não funcionar, copie e cole este endereço no navegador:<br>${link}</p>`,
-          },
+        const ehTestemunha = row.profile_id == null && testemunhaPorOrdem.has(row.order_index)
+        const idx = ehTestemunha
+          ? partesCount + testemunhasDef.findIndex((tt) => tt.row.order_index === row.order_index)
+          : ordemRows.filter(
+              (r) =>
+                !(r.profile_id == null && testemunhaPorOrdem.has(r.order_index)) &&
+                ordemRows.indexOf(r) < i,
+            ).length
+        const falha = await enviarEmailAssinatura(supabaseAdmin, doc.name, {
+          email,
+          nome: nomeDestinatario,
+          link: updates[idx]?.link?.shortLink,
         })
-        if (sendErr) emailsFalha.push(email)
+        if (falha) emailsFalha.push(falha)
       }
       if (emailsFalha.length) {
         console.error('autentique-create-document: falha ao enviar e-mails para', emailsFalha)
@@ -527,22 +571,16 @@ Deno.serve(async (req) => {
       // dos contratos; falha de envio não desfaz a coleta).
       const emailsFalha: string[] = []
       for (let i = 0; i < rows.length; i++) {
-        const link = updates[i]?.link?.shortLink
-        if (!link) continue
         const row: any = rows[i]
         const p = row.profiles || {}
         const email =
           p.email || (row.profile_id === (cliente as any)?.id ? (cliente as any)?.email : null)
-        if (!email) continue
-        const { error: sendErr } = await supabaseAdmin.functions.invoke('send-email', {
-          body: {
-            type: 'custom',
-            email,
-            subject: `Assinatura pendente — ${doc.name}`,
-            html: `<p>Olá <strong>${p.name || ''}</strong>,</p><p>Você tem um documento para assinar: <strong>${doc.name}</strong>.</p><p>Acesse o link da Autentique para assinar:</p><p style="text-align:center;margin:24px 0;"><a href="${link}" style="background-color:#4f46e5;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold;">Assinar documento</a></p><p>Se o botão não funcionar, copie e cole este endereço no navegador:<br>${link}</p>`,
-          },
+        const falha = await enviarEmailAssinatura(supabaseAdmin, doc.name, {
+          email,
+          nome: p.name,
+          link: updates[i]?.link?.shortLink,
         })
-        if (sendErr) emailsFalha.push(email)
+        if (falha) emailsFalha.push(falha)
       }
       if (emailsFalha.length) {
         console.error('autentique-create-document: falha ao enviar e-mails para', emailsFalha)

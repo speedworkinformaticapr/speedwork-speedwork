@@ -28,6 +28,11 @@ export interface AutentiqueMutationResult {
 
 const AUTENTIQUE_API_URL = 'https://api.autentique.com.br/v2/graphql'
 
+/**
+ * Chama a API GraphQL da Autentique. A mutation createDocument EXIGE upload de
+ * arquivo (file: Upload!) e por isso é multipart (spec graphql-multipart-request);
+ * demais operações (queries e mutations sem arquivo) são JSON puro.
+ */
 export async function autentiqueGraphQL<T = AutentiqueMutationResult>(
   apiKey: string,
   query: string,
@@ -47,6 +52,74 @@ export async function autentiqueGraphQL<T = AutentiqueMutationResult>(
     throw new Error(`Autentique HTTP ${res.status}: ${text.slice(0, 300)}`)
   }
   return (await res.json()) as T
+}
+
+/**
+ * Cria um documento na Autentique enviando o PDF via multipart (spec
+ * graphql-multipart-request-spec): operations (query+variables com file: null),
+ * map ({"file": ["variables.file"]}) e o campo "file" com o binário — é a única
+ * forma documentada para createDocument; JSON puro com file null devolve 500.
+ * A mutation usa campos camelCase (publicId) e signer actions SIGN /
+ * SIGN_AS_A_WITNESS. Em caso de erro HTTP devolve o status e o corpo
+ * (truncado) da Autentique para o log de integração.
+ */
+export async function autentiqueCreateDocument(
+  apiKey: string,
+  documentName: string,
+  signers: AutentiqueSignerInput[],
+  pdf: Uint8Array,
+  sandbox: boolean,
+): Promise<{ result?: AutentiqueMutationResult; httpStatus?: number; errorBody?: string }> {
+  const query = `mutation CreateDocument($document: DocumentInput!, $signers: [SignerInput!]!, $file: Upload!) {
+    createDocument(document: $document, signers: $signers, file: $file) {
+      id publicId name refusable sortable created_at
+      signatures { publicId name email created_at action { name } link { shortLink } }
+    }
+  }`
+  // variables.file é null no operations; o binário entra no campo "file" do map.
+  const operations = JSON.stringify({
+    query,
+    variables: {
+      document: { name: documentName, ...(sandbox ? { sandbox: true } : {}) },
+      signers,
+      file: null,
+    },
+  })
+  const map = JSON.stringify({ file: ['variables.file'] })
+
+  const form = new FormData()
+  form.append('operations', operations)
+  form.append('map', map)
+  form.append(
+    'file',
+    new Blob([pdf as BlobPart], { type: 'application/pdf' }),
+    `${
+      documentName
+        .replace(/[^\p{L}\p{N} -]/gu, '')
+        .trim()
+        .slice(0, 80) || 'documento'
+    }.pdf`,
+  )
+
+  const res = await fetch(AUTENTIQUE_API_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+    body: form,
+  })
+  const text = await res.text().catch(() => '')
+  if (!res.ok) {
+    // O "Server Error" da Autentique quase sempre é payload malformado —
+    // preservar status + corpo (truncado) para o log de integração.
+    return {
+      httpStatus: res.status,
+      errorBody: `Autentique HTTP ${res.status}: ${text.slice(0, 200) || 'sem corpo'}`,
+    }
+  }
+  try {
+    return { result: JSON.parse(text) as AutentiqueMutationResult }
+  } catch {
+    return { httpStatus: res.status, errorBody: `Autentique HTTP ${res.status}: resposta não-JSON` }
+  }
 }
 
 /** Busca signatário existente na Autentique por CPF/CNPJ (evita duplicidade). */
