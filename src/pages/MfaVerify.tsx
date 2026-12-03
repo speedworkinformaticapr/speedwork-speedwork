@@ -220,10 +220,10 @@ export default function MfaVerify() {
             {systemData?.login_title || systemData?.platform_name || 'Speedwork'} <br />
             <span className="text-blue-400">{systemData?.login_subtitle || 'Soluções em TI'}</span>
           </h1>
-          <p className="text-zinc-400 text-lg max-w-md mt-4">
+          <div className="text-zinc-400 text-lg max-w-md mt-4">
             {systemData?.slogan ||
               'Tecnologia, inovação e inteligência para transformar o seu negócio.'}
-          </p>
+          </div>
         </div>
       </div>
 
@@ -251,11 +251,11 @@ export default function MfaVerify() {
                 {isTotp ? <Smartphone className="h-6 w-6" /> : <ShieldCheck className="h-6 w-6" />}
               </div>
               <h2 className="text-3xl font-bold tracking-tight">Verificação em Duas Etapas</h2>
-              <p className="text-muted-foreground">
+              <div className="text-muted-foreground">
                 {isTotp
                   ? 'Digite o código de 6 dígitos gerado pelo seu app autenticador.'
                   : 'Insira o código de 6 dígitos enviado para seu e-mail.'}
-              </p>
+              </div>
             </div>
 
             <div className="space-y-4 pt-4">
