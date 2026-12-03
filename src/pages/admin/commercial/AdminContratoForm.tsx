@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '@/lib/supabase/client'
 import { useAuth } from '@/hooks/use-auth'
@@ -29,8 +29,10 @@ import {
   CONTRACT_STATUS_LABEL,
   contractStatusBadgeClass,
 } from '@/lib/contract-status'
-import { contratoV6TextoDoModelo, fillPlaceholders } from '@/lib/contract-docx'
+import { contractTextoParaHtml, fillPlaceholders } from '@/lib/contract-docx'
+import { CONTRATO_V6_CORPO } from '@/lib/contract-v6-corpo'
 import { downloadContractCompletoDocx } from '@/lib/contract-docx-download'
+import { montarConteudoEmSecoes } from '@/lib/contrato-completo'
 import { contractConteudoParaHtml, imprimirContratoCompleto } from '@/lib/contract-print'
 import {
   blocoAssinaturasHtml,
@@ -126,6 +128,23 @@ export default function AdminContratoForm() {
   const [coletando, setColetando] = useState(false)
 
   const [gerando, setGerando] = useState(false)
+  // Estado do botão Salvar: 'salvando' durante a gravação; após sucesso o
+  // botão fica desabilitado (e some da tela) até uma nova alteração.
+  const [salvando, setSalvando] = useState(false)
+  const [salvoNestaSessao, setSalvoNestaSessao] = useState(false)
+  const [salvandoComSucesso, setSalvandoComSucesso] = useState(false)
+  // Algo mudou no formulário/conteúdo desde o último salvamento com sucesso —
+  // reabilita "Salvar Contrato" quando o contrato já foi salvo nesta sessão.
+  const [alteradoPosSalvamento, setAlteradoPosSalvamento] = useState(false)
+  // Estado do botão Coletar Assinaturas: fica desabilitado depois que o
+  // contrato foi enviado à Autentique nesta sessão.
+  const [assinaturasEnviadas, setAssinaturasEnviadas] = useState(false)
+  // Modelo selecionado no seletor: habilita o botão "Gerar contrato V6" —
+  // desabilitado até escolher um modelo, como a usuária pediu. Após gerar, o
+  // botão fica desabilitado de novo (contratoGeradoNestaSessao) — e só
+  // reabilita quando o usuário trocar de modelo no seletor.
+  const [modeloSelecionadoId, setModeloSelecionadoId] = useState('')
+  const [contratoGeradoNestaSessao, setContratoGeradoNestaSessao] = useState(false)
   const [clienteInfo, setClienteInfo] = useState<ClienteDocInfo | null>(null)
 
   useEffect(() => {
@@ -246,9 +265,11 @@ export default function AdminContratoForm() {
   }, [id, content, form.cliente_id])
 
   /**
-   * Gera o conteúdo V6 (18 cláusulas + Anexos I/II/III) com os valores do
-   * formulário em **negrito**. Substitui o carregamento antigo de
-   * contract_templates, que injetava as 11 cláusulas com {{placeholders}}.
+   * Gera o conteúdo V6 (18 cláusulas) com os valores do formulário em
+   * **negrito**. Os ANEXOS e TERMOS ADITIVOS NÃO vêm daqui: chegam do BANCO
+   * (contract_annexes do modelo + contract_additives vigentes) via
+   * montarConteudoEmSecoes — o mesmo caminho do seletor de modelo, que é o que
+   * exibe as guias corretas (Anexo 1..5, Termo Aditivo 1..N).
    */
   const gerarConteudoV6 = async (): Promise<string> => {
     if (!form.cliente_id) {
@@ -281,21 +302,44 @@ export default function AdminContratoForm() {
         testemunhaContratadaEmail: form.testemunha_contratada_email,
         plano,
       })
-      return contratoV6TextoDoModelo(data)
+      // CORPO: SOMENTE as 18 cláusulas V6 (CONTRATO_V6_CORPO) com os valores do
+      // formulário em negrito. NUNCA contratoV6TextoDoModelo aqui — ele embute
+      // os Anexos I/II/III no texto, o que duplicava anexos e produzia o
+      // "Anexo 1 (2)" nas guias. Os anexos vêm do BANCO (contract_annexes).
+      const corpoTexto = fillPlaceholders(CONTRATO_V6_CORPO, data, true)
+      const corpoHtml = contractTextoParaHtml(corpoTexto)
+      // SEÇÕES IGUAIS ÀS DO SELETOR: corpo → anexos do modelo
+      // (contract_annexes, rótulo real de annex_type, {{variáveis}} com os
+      // valores do formulário — inclusive as 6 testemunha_*, fallback
+      // Speedwork) → termos aditivos vigentes (contract_additives, "Termo
+      // Aditivo N"). Sem contrato salvo: sem aditivos, mesmo comportamento.
+      return await montarConteudoEmSecoes(
+        corpoHtml,
+        data,
+        contractId,
+        modeloSelecionadoId || undefined,
+      )
     } finally {
       setGerando(false)
     }
   }
 
   const handleGerar = async () => {
-    const texto = await gerarConteudoV6()
-    if (!texto) return
-    // Converte os marcadores ** do texto cru no mesmo HTML da tela do modelo.
-    setContent(contractConteudoParaHtml(texto))
+    // Mesmo caminho do seletor de modelo: corpo gerado + anexos do BANCO
+    // (contract_annexes) + aditivos vigentes (contract_additives), cada parte
+    // em seção marcada — as guias saem idênticas às do seletor, na ordem do
+    // documento, sem "Anexo 1 (2)".
+    const secoes = await gerarConteudoV6()
+    if (!secoes) return
+    setContent(secoes)
     setContentEditada(true)
+    // Após gerar, o botão volta a ficar desabilitado (a usuária pediu:
+    // "desative o botão novamente"); trocar de modelo reabilita.
+    setContratoGeradoNestaSessao(true)
     toast({
       title: 'Contrato V6 gerado',
-      description: '18 cláusulas + Anexos I, II e III com os dados preenchidos em negrito.',
+      description:
+        'Corpo, anexos e termos aditivos carregados nas guias, com os valores preenchidos.',
     })
   }
 
@@ -478,10 +522,20 @@ export default function AdminContratoForm() {
   }
 
   const handleSave = async (statusParam?: string, conteudoFinal?: string) => {
-    const salvoId = await persistContrato(statusParam, conteudoFinal)
-    if (!salvoId) return
-    toast({ title: 'Contrato salvo com sucesso' })
-    navigate('/admin/commercial/contratos')
+    setSalvando(true)
+    try {
+      const salvoId = await persistContrato(statusParam, conteudoFinal)
+      if (!salvoId) return
+      // Após salvar no banco o botão fica INATIVO (a usuária pediu); em
+      // contrato novo a tela sai para a listagem — sem risco de estado velho.
+      setSalvoNestaSessao(true)
+      setSalvandoComSucesso(true)
+      setAlteradoPosSalvamento(false)
+      toast({ title: 'Contrato salvo com sucesso' })
+      navigate('/admin/commercial/contratos')
+    } finally {
+      setSalvando(false)
+    }
   }
 
   /** Etapa 2 do fluxo: envia o contrato para assinatura na Autentique. */
@@ -497,6 +551,9 @@ export default function AdminContratoForm() {
         body: { contract_id: salvoId, document_type: 'contrato', content: texto },
       })
       if (error) throw new Error(error.message)
+      // Integração com a Autentique concluída: o botão fica desabilitado e
+      // PERMANECE desabilitado (a tela sai para a listagem).
+      setAssinaturasEnviadas(true)
       toast({
         title: 'Coleta de assinaturas iniciada',
         description: 'Os signatários receberão o e-mail com o link de assinatura da Autentique.',
@@ -617,8 +674,13 @@ export default function AdminContratoForm() {
     }
   }
 
-  /** patch genérico do formulário, compartilhado pelas seções extraídas */
-  const updateForm = (patch: Record<string, unknown>) => setForm((prev) => ({ ...prev, ...patch }))
+  /** patch genérico do formulário, compartilhado pelas seções extraídas. Qualquer
+   * alteração marca "há mudança não salva", reabilitando o botão Salvar após
+   * um salvamento com sucesso. */
+  const updateForm = (patch: Record<string, unknown>) => {
+    setForm((prev) => ({ ...prev, ...patch }))
+    setAlteradoPosSalvamento(true)
+  }
 
   const statusAtual = ((form as any).status as string | undefined) || null
   // Botão Coletar Assinaturas: contrato com signatários, ainda não enviado
@@ -709,14 +771,30 @@ export default function AdminContratoForm() {
           <ModeloContratoSeletor
             temConteudo={!!content.trim()}
             contractId={contractId}
+            disabled={gerando}
+            onModeloSelecionado={(mid) => {
+              // Modelo escolhido no seletor: habilita "Gerar contrato V6" — e,
+              // se o usuário trocar para OUTRO modelo, o botão reabilita.
+              setModeloSelecionadoId(mid)
+              setContratoGeradoNestaSessao(false)
+            }}
             onCarregar={(html) => {
               // Já vem em seções marcadas (corpo + um anexo por guia): aplica direto.
               setContent(html)
               setContentEditada(true)
+              setAlteradoPosSalvamento(true)
             }}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" onClick={handleGerar} disabled={gerando}>
+            {/* Gerar contrato V6: desabilitado até selecionar o modelo no
+                seletor; durante a geração também fica desabilitado, e DEPOIS de
+                gerar permanece desabilitado — só reabilita quando o usuário
+                trocar de modelo (ou escolher outro). */}
+            <Button
+              type="button"
+              onClick={handleGerar}
+              disabled={gerando || !modeloSelecionadoId || contratoGeradoNestaSessao}
+            >
               <FileText className="w-4 h-4 mr-2" />
               {gerando ? 'Gerando…' : 'Gerar contrato V6'}
             </Button>
@@ -728,11 +806,14 @@ export default function AdminContratoForm() {
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            "Gerar contrato V6" monta as 18 cláusulas + Anexos I, II e III com os dados do
-            formulário em negrito — Anexos II e III seguem o que está configurado no modelo SGC4WEB
-            - V6 (anexo excluído lá não é gerado aqui). Ajuste manualmente pelo editor (negrito,
-            itálico, listas) antes de salvar.
+            "Gerar contrato V6" monta o corpo (18 cláusulas) + os anexos e termos aditivos do modelo
+            SGC4WEB - V6 (do banco: contract_annexes e contract_additives) com os valores do
+            formulário — cada parte em sua guia. Ajuste manualmente pelo editor (negrito, itálico,
+            listas) antes de salvar.
           </p>
+          {assinaturasEnviadas && (
+            <p className="text-xs text-muted-foreground">Coleta de assinaturas já enviada.</p>
+          )}
           {/* GUIAS COMO NO EDITAR MODELO: 1ª aba o corpo do contrato, depois uma
               aba por anexo (splitContractSections do conteúdo integral). ROLAGEM
               SÓ NO TEXTO: quem rola é a área do contrato (maxHeight no editor). A
@@ -744,123 +825,9 @@ export default function AdminContratoForm() {
             setContent={(v) => {
               setContent(v)
               setContentEditada(true)
+              setAlteradoPosSalvamento(true)
             }}
           />
-          <div className="space-y-2">
-            <Label>Observações e Termos Adicionais</Label>
-            <RichTextEditor
-              value={form.observacoes || ''}
-              onChange={(v) => setForm({ ...form, observacoes: v })}
-              minHeight="160px"
-              maxHeight="240px"
-              withAi
-              aiContext="Termos contratuais adicionais e observações para um contrato de serviço"
-            />
-          </div>
-          <fieldset className="space-y-4">
-            <legend className="text-sm font-medium mb-2">Nível de Serviço (SLA)</legend>
-            <div className="space-y-2 max-w-md">
-              <Label htmlFor="contrato-sla">SLA</Label>
-              <div className="flex gap-2">
-                <Select
-                  value={form.sla_id || ''}
-                  onValueChange={(v) => setForm({ ...form, sla_id: v })}
-                >
-                  <SelectTrigger id="contrato-sla" className="flex-1">
-                    <SelectValue placeholder="Selecione o SLA" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {slas.map((s) => (
-                      <SelectItem key={s.id} value={s.id}>
-                        {s.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  aria-label="Adicionar novo SLA"
-                  onClick={() => setNewSlaOpen(true)}
-                >
-                  <Plus className="w-4 h-4" />
-                </Button>
-              </div>
-            </div>
-          </fieldset>
-
-          {/* CAMPOS DAS DEMAIS GUIAS, abaixo do contrato: seções compactas e
-              colapsáveis para consulta/edição sem trocar de guia. A navegação
-              por guias continua intacta — isso é um espelho dos mesmos campos. */}
-          <div className="border-t pt-4 mt-6">
-            <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide mb-3">
-              Demais campos do formulário
-            </h3>
-            <Accordion type="multiple" className="w-full">
-              <AccordionItem value="secao-cliente">
-                <AccordionTrigger className="text-sm py-3">Cliente</AccordionTrigger>
-                <AccordionContent className="pt-2 pb-4">
-                  <ClienteSectionFields
-                    form={form}
-                    update={updateForm}
-                    clientes={clientes}
-                    onAddCliente={() => setNewClientOpen(true)}
-                  />
-                </AccordionContent>
-              </AccordionItem>
-
-              <AccordionItem value="secao-servicos">
-                <AccordionTrigger className="text-sm py-3">
-                  Serviços ({selectedServices.length})
-                </AccordionTrigger>
-                <AccordionContent className="pt-2 pb-4">
-                  <ServicosSectionFields
-                    form={form}
-                    services={services}
-                    selectedServices={selectedServices}
-                    setSelectedServices={setSelectedServices}
-                    setValorManual={setValorManual}
-                    totalServicos={totalServicos}
-                  />
-                </AccordionContent>
-              </AccordionItem>
-
-              <AccordionItem value="secao-faturamento">
-                <AccordionTrigger className="text-sm py-3">Faturamento</AccordionTrigger>
-                <AccordionContent className="pt-2 pb-4">
-                  <FaturamentoSectionFields
-                    form={form}
-                    update={updateForm}
-                    totalServicos={totalServicos}
-                    descontoPercentual={descontoPercentual}
-                    setDescontoPercentual={setDescontoPercentual}
-                    setValorManual={setValorManual}
-                    planoContas={planoContas}
-                    onAddConta={() => setNewContaOpen(true)}
-                  />
-                </AccordionContent>
-              </AccordionItem>
-
-              <AccordionItem value="secao-signatarios">
-                <AccordionTrigger className="text-sm py-3">
-                  Signatários ({signatarios.length})
-                </AccordionTrigger>
-                <AccordionContent className="pt-2 pb-4">
-                  <SignatariosSectionFields
-                    clientes={clientes}
-                    novoSig={novoSig}
-                    setNovoSig={setNovoSig}
-                    signatarios={signatarios}
-                    addSignatario={addSignatario}
-                    removeSignatario={removeSignatario}
-                    update={updateForm}
-                    form={form}
-                  />
-                </AccordionContent>
-              </AccordionItem>
-            </Accordion>
-          </div>
         </TabsContent>
       </Tabs>
 
@@ -868,15 +835,32 @@ export default function AdminContratoForm() {
         <Button variant="outline" onClick={() => navigate(-1)}>
           Cancelar
         </Button>
+        {/* Coletar Assinaturas: ativo até executar a integração com a
+            Autentique — desabilitado durante o envio e PERMANECE desabilitado
+            após o envio (o contrato sai daqui para a fila de assinaturas;
+            reabrir o contrato em novo status reabilita o fluxo). */}
         {podeColetar && (
-          <Button onClick={handleColetarAssinaturas} disabled={coletando || gerando}>
+          <Button
+            onClick={handleColetarAssinaturas}
+            disabled={coletando || gerando || assinaturasEnviadas}
+          >
             <PenLine className="w-4 h-4 mr-2" />
             {coletando ? 'Enviando…' : 'Coletar Assinaturas'}
           </Button>
         )}
-        <Button variant="secondary" onClick={handleSalvarAtual} disabled={gerando}>
-          Salvar Contrato
-        </Button>
+        {/* Salvar Contrato: habilitado enquanto houver alteração não salva —
+            desabilita ao clicar (durante o salvamento), volta a habilitar se
+            o salvamento falhar ou se algo for alterado de novo; some da tela
+            após salvar com sucesso (a página sai para a listagem). */}
+        {salvandoComSucesso && !alteradoPosSalvamento ? null : (
+          <Button
+            variant="secondary"
+            onClick={handleSalvarAtual}
+            disabled={gerando || salvando || (salvoNestaSessao && !alteradoPosSalvamento)}
+          >
+            {salvando ? 'Salvando…' : 'Salvar Contrato'}
+          </Button>
+        )}
       </div>
 
       {/* Quick Add Modals */}

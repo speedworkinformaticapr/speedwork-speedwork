@@ -103,7 +103,11 @@ export function ContratoEditorGuias({
    * contrato, o HTML segue cru. Só exibição — o content não é regravado aqui. */
   const htmlExibido = (html: string) => (dados ? fillPlaceholders(html, dados) : html)
 
-  /** Regrava o content integral: corpo + anexos + aditivos na ordem das guias. */
+  /** Regrava o content integral: corpo + anexos + aditivos na ordem das guias.
+   * Durante a digitação o useMemo redivide o content a cada tecla — sem o
+   * travamento, o editor trocaria de guia sozinho quando o rótulo mudasse
+   * ("Anexo 1" → "ANEXO 1 – TÍTULO"). Por 800ms após a última tecla, o split
+   * segue no estado secoesEdicao, com o reparse suspenso. */
   const gravarSecao = (key: string, html: string) => {
     const novas = secoes.map((s) => (s.key === key ? { ...s, html } : s))
     setContent(novas.map((s) => s.html).join('\n'))

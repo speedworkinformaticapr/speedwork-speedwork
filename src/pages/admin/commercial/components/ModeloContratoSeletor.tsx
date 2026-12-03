@@ -60,11 +60,18 @@ export function ModeloContratoSeletor({
   temConteudo,
   contractId,
   onCarregar,
+  onModeloSelecionado,
+  disabled,
 }: {
   temConteudo: boolean
   /** Contrato em edição: de onde vêm os aditivos vigentes (null = novo contrato, sem aditivos). */
   contractId: string | null
   onCarregar: (html: string) => void
+  /** Bloqueia o seletor enquanto outra operação roda (ex.: geração do contrato). */
+  disabled?: boolean
+  /** Avisa ao formulário qual modelo foi escolhido — habilita o botão
+   * "Gerar contrato V6" (desabilitado até selecionar um modelo). */
+  onModeloSelecionado?: (modeloId: string) => void
 }) {
   const [modelos, setModelos] = useState<Modelo[]>([])
   const [modeloId, setModeloId] = useState('')
@@ -101,6 +108,7 @@ export function ModeloContratoSeletor({
   /** Carrega corpo + anexos + aditivos do modelo escolhido e entrega em seções. */
   async function carregarModelo(id: string) {
     setModeloId(id)
+    onModeloSelecionado?.(id)
     setCarregando(true)
     setErro('')
     const [tpl, anexos, aditivos, dados] = await Promise.all([
@@ -156,7 +164,7 @@ export function ModeloContratoSeletor({
   return (
     <div className="space-y-2 max-w-md">
       <Label htmlFor="modelo-contrato">Modelo de contrato</Label>
-      <Select value={modeloId} onValueChange={handleSelect} disabled={carregando}>
+      <Select value={modeloId} onValueChange={handleSelect} disabled={carregando || disabled}>
         <SelectTrigger id="modelo-contrato" className="flex-1">
           <SelectValue placeholder="Selecione o modelo" />
         </SelectTrigger>

@@ -244,8 +244,11 @@ export async function montarConteudoEmSecoes(
     if (!a.html.trim()) return
     secoes.push({
       key: `aditivo:${a.id}`,
+      // Rótulo da guia = "Termo Aditivo N" pelo additive_number (igual ao
+      // seletor de modelo) e {{variáveis}} preenchidas com os valores do
+      // contrato — o mesmo tratamento dos anexos.
       title: `Termo Aditivo ${a.numero ?? ''}`.trim(),
-      html: a.html,
+      html: dados ? fillPlaceholders(a.html, dados) : a.html,
     })
   })
   return secoes.map((s) => secaoMarcada(s.key, s.title, s.html)).join('\n')
