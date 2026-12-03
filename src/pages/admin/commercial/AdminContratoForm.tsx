@@ -5,7 +5,6 @@ import { useAuth } from '@/hooks/use-auth'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { RichTextEditor } from '@/components/ui/rich-text-editor'
 import {
   Select,
   SelectContent,
@@ -22,7 +21,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import { toast } from '@/hooks/use-toast'
-import { ArrowLeft, FileDown, Plus, FileText, PenLine } from 'lucide-react'
+import { ArrowLeft, FileDown, FileText, PenLine } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import {
   CONTRACT_STATUS,
@@ -40,12 +39,6 @@ import {
   carregarDocumentoCompletoHtml,
 } from '@/lib/contrato-completo'
 import { testemunhasDoDocumento } from '@/lib/contract-testemunhas'
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from '@/components/ui/accordion'
 import {
   ClienteSectionFields,
   FaturamentoSectionFields,
