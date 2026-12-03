@@ -7,19 +7,21 @@ export interface AutentiqueSignerInput {
   action?: 'SIGN' | 'AGREE' | 'SIGN_AS_A_WITNESS'
   name?: string
   email?: string
-  docs?: { number: string }[]
+  /** CPF/CNPJ do signatário — validado pela Autentique via configs.cpf. */
+  configs?: { cpf?: string }
 }
 
+/** Resposta da Autentique usa snake_case (public_id, short_link). */
 export interface AutentiqueMutationResult {
   data?: {
     createDocument?: {
       id: string
-      publicId: string
+      public_id: string
       name: string
       signatures: {
-        publicId?: string
+        public_id?: string
         status?: string
-        link?: { shortLink?: string }
+        link?: { short_link?: string }
       }[]
     }
   }
