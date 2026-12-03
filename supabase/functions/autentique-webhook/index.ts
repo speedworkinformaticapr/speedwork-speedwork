@@ -1,13 +1,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
-import {
-  autentiqueGraphQL,
-  extractEventId,
-  isDocumentFinished,
-  SIGNATURE_SIGNED_TYPES,
-  SIGNATURE_VIEWED_TYPES,
-} from '../_shared/autentique.ts'
+import { autentiqueGraphQL } from '../_shared/autentique.ts'
 import {
   gerarMensalidadesContrato,
   type ContratoFinanceiroInput,
@@ -16,18 +10,87 @@ import {
 /**
  * autentique-webhook
  * Rota pública. Autentica pelo header x-webhook-secret comparado com
- * autentique_webhook_secret em system_data.integrations.
- * Dedup por event_id em autentique_events. Em cada assinatura atualiza
- * contract_signers; em DOCUMENT_FINISHED do contrato principal:
- *  1. baixa o PDF final e arquiva no bucket 'contratos';
- *  2. status ASSINADO + signed_at + signed_pdf_url;
- *  3. gera as mensalidades (financial_charges + financial_master_records) —
- *     falha deixa o contrato em ASSINADO com log do erro;
- *  4. com as parcelas gravadas, status FINANCEIRO.
+ * autentique_webhook_secret em system_data.integrations — proteção mantida.
+ * Payload REAL da Autentique v2 (confere com autentique_events e a doc oficial):
+ *   { id (id do WEBHOOK — IGUAL em todo evento), event: { id (id do EVENTO —
+ *   único), type: 'document.created'|'document.updated'|..., data: {
+ *   object: 'document', id (id do documento), signatures: [{ public_id,
+ *   viewed, signed, rejected, user{email,name}, ... }] } } }
+ * Fluxo: dedup por event_id (NUNCA por payload.id — é o id do webhook, igual
+ * para todo evento) em autentique_events → casa cada signature com
+ * contract_signers (por autentique_signature_id = signature.public_id, ou por
+ * e-mail, ou por ordem ainda não processada) → viewed_at quando `viewed`,
+ * signed_at + 'Assinado' quando `signed`. Quando TODOS do documento assinarem:
+ *  - contrato: baixa o PDF assinado (files.signed do payload, com fallback de
+ *    query signatures[].link.pdf) e arquiva no bucket 'contratos' → status
+ *    ASSINADO + signed_at + signed_pdf_url; em seguida gera as mensalidades
+ *    (financial_charges + financial_master_records) — falha deixa o contrato
+ *    em ASSINADO com log do erro; com as parcelas gravadas, status FINANCEIRO.
+ *  - aditivo: contract_additives Assinado + PDF.
+ *  - termos de cancelamento/responsabilidade: status concluído.
+ * Cada etapa grava em integration_logs (mesmo padrão do create-document),
+ * sucesso e falha, mensagens truncadas.
  */
+
+const BUCKET = 'contratos'
+const SYSTEM_DATA_ID = '00000000-0000-0000-0000-000000000001'
+
+type LogStatus = 'sucesso' | 'falha'
+type StepLogger = (step: string, status: LogStatus, errorMessage?: string | null) => Promise<void>
+
+/** Grava uma etapa do fluxo em integration_logs (falha silenciosa — o log
+ * nunca quebra o processamento). Mesmo helper do autentique-create-document. */
+function makeStepLogger(
+  supabaseAdmin: SupabaseClient,
+  contractId: string | null,
+  flowType: string,
+): StepLogger {
+  return async (step, status, errorMessage) => {
+    try {
+      const msg = errorMessage
+        ? String(errorMessage).replace(/\s+/g, ' ').trim().slice(0, 500)
+        : null
+      await supabaseAdmin.from('integration_logs').insert({
+        user_id: null,
+        contract_id: contractId,
+        flow_type: flowType,
+        step,
+        status,
+        error_message: msg,
+      })
+    } catch (e) {
+      console.warn('autentique-webhook: falha ao gravar log', step, e)
+    }
+  }
+}
+
+interface AssinaturaPayload {
+  public_id?: string | null
+  viewed?: string | null
+  signed?: string | null
+  rejected?: string | null
+  user?: { email?: string | null; name?: string | null; cpf?: string | null } | null
+}
+
+interface DocumentoPayload {
+  id?: string | null
+  name?: string | null
+  signatures?: AssinaturaPayload[] | null
+  files?: { signed?: string | null } | null
+}
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
+  if (req.method !== 'POST') {
+    return json(405, { error: 'Método não permitido' })
+  }
+
+  let payload: any = null
+  try {
+    payload = JSON.parse((await req.text()) || '{}')
+  } catch {
+    return json(400, { error: 'Payload não é JSON válido' })
+  }
 
   try {
     const supabaseAdmin = createClient(
@@ -35,19 +98,14 @@ Deno.serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     )
 
-    const bodyText = await req.text()
-    const payload = JSON.parse(bodyText || '{}')
-
     // 1) Autenticação por token compartilhado (falha fechada)
     const { data: sys } = await supabaseAdmin
       .from('system_data')
       .select('integrations')
-      .eq('id', '00000000-0000-0000-0000-000000000001')
+      .eq('id', SYSTEM_DATA_ID)
       .single()
     const expected = (sys?.integrations as Record<string, string> | null)?.autentique_webhook_secret
-    if (!expected) {
-      return json(401, { error: 'Webhook secret não configurado' })
-    }
+    if (!expected) return json(401, { error: 'Webhook secret não configurado' })
     const provided =
       req.headers.get('x-webhook-secret') || new URL(req.url).searchParams.get('secret') || ''
     if (provided !== expected) {
@@ -55,9 +113,16 @@ Deno.serve(async (req) => {
       return json(401, { error: 'Webhook secret inválido' })
     }
 
-    // 2) Dedup por event_id em autentique_events
-    const eventType: string =
-      payload?.event_type || payload?.eventType || payload?.event || payload?.type || ''
+    // 2) Payload v2: tudo que interessa vive em payload.event.type e
+    //    payload.event.data (mantém fallbacks do formato antigo, sem custar nada).
+    const eventType: string = String(
+      payload?.event?.type || payload?.event_type || payload?.type || '',
+    )
+    const docData: DocumentoPayload | null =
+      (payload?.event?.data as DocumentoPayload | undefined) ||
+      payload?.document ||
+      payload?.data ||
+      null
     const eventId = extractEventId(payload)
     if (eventId) {
       const { data: existing } = await supabaseAdmin
@@ -68,25 +133,21 @@ Deno.serve(async (req) => {
       if (existing) return json(200, { ok: true, dedup: true })
     }
 
-    // 3) Localiza o documento pelo publicId — pode ser o contrato principal
-    //    (contract_signers/contratos) ou um termo (contract_cancel_documents).
-    const docPublicId =
-      payload?.document?.publicId ||
-      payload?.document?.public_id ||
-      payload?.publicId ||
-      payload?.document_id ||
-      null
+    const docId = String(docData?.id || payload?.document_id || '') || null
+
+    // 3) Localiza o documento pelo id — pode ser o contrato principal
+    //    (contract_signers/contratos), um aditivo ou um termo de cancelamento.
     let contractId: string | null = null
     let documentType = 'contrato'
     let additiveId: string | null = null
-    let documentName: string | null = null
-    if (docPublicId) {
+    let documentName: string | null = docData?.name ?? null
+    if (docId) {
       // Primeiro sem contract_additive_id (documento do CONTRATO); depois com
       // (documento do ADITIVO); por fim, termos de cancelamento.
       const { data: signer } = await supabaseAdmin
         .from('contract_signers')
         .select('contract_id')
-        .eq('autentique_public_id', String(docPublicId))
+        .eq('autentique_public_id', docId)
         .is('contract_additive_id', null)
         .limit(1)
         .maybeSingle()
@@ -96,7 +157,7 @@ Deno.serve(async (req) => {
         const { data: additiveSigner } = await supabaseAdmin
           .from('contract_signers')
           .select('contract_id, contract_additive_id')
-          .eq('autentique_public_id', String(docPublicId))
+          .eq('autentique_public_id', docId)
           .not('contract_additive_id', 'is', null)
           .limit(1)
           .maybeSingle()
@@ -108,7 +169,7 @@ Deno.serve(async (req) => {
           const { data: cancelDoc } = await supabaseAdmin
             .from('contract_cancel_documents')
             .select('contract_id, document_type')
-            .eq('autentique_public_id', String(docPublicId))
+            .eq('autentique_public_id', docId)
             .limit(1)
             .maybeSingle()
           if (cancelDoc) {
@@ -117,11 +178,6 @@ Deno.serve(async (req) => {
           }
         }
       }
-      documentName =
-        (payload?.document?.name as string | undefined) ||
-        payload?.document_name ||
-        payload?.name ||
-        null
     }
 
     // 4) Registra o evento (histórico + dedup), distinguindo o tipo de documento
@@ -131,165 +187,118 @@ Deno.serve(async (req) => {
       contract_id: contractId,
       document_type: documentType,
       document_name: documentName,
-      status: isDocumentFinished(eventType)
-        ? 'concluido'
-        : SIGNATURE_SIGNED_TYPES.includes(eventType)
-          ? 'assinado'
-          : null,
+      status: docConcluido(eventType) ? 'concluido' : null,
       payload: payload as any,
     })
 
-    if (!docPublicId) return json(200, { ok: true, ignored: 'sem document.publicId' })
-
-    const apiKey = Deno.env.get('AUTENTIQUE_API_KEY')
-
-    // 4b) Visualização do documento pelo signatário: viewed_at no signatário
-    //     do aditivo (o fluxo dos contratos não trata visualização).
-    if (SIGNATURE_VIEWED_TYPES.includes(eventType)) {
-      if (documentType === 'aditivo') {
-        const { error: vErr } = await supabaseAdmin
-          .from('contract_signers')
-          .update({ viewed_at: new Date(), status: 'Visualizado' })
-          .eq('autentique_public_id', String(docPublicId))
-          .not('contract_additive_id', 'is', null)
-          .is('viewed_at', null)
-        if (vErr) console.error('autentique-webhook aditivo viewed:', vErr.message)
-      }
-      return json(200, { ok: true, handled: 'visualização registrada' })
+    if (!docId || !contractId) {
+      return json(200, { ok: true, ignored: 'documento/contrato não localizado' })
     }
 
-    // 5) Assinatura individual: marca o signatário (somente no documento do contrato)
-    if (SIGNATURE_SIGNED_TYPES.includes(eventType)) {
-      const signPublicId =
-        payload?.signature?.publicId ||
-        payload?.signature?.public_id ||
-        payload?.signature_id ||
-        null
-      if (documentType === 'aditivo') {
-        // Signatário do aditivo: viewed_at já foi marcado no evento de
-        // visualização; aqui atualiza status + signed_at e conclui o aditivo
-        // quando todos assinaram.
-        const signPublicId =
-          payload?.signature?.publicId ||
-          payload?.signature?.public_id ||
-          payload?.signature_id ||
-          null
-        const patch: Record<string, unknown> = { status: 'Assinado', signed_at: new Date() }
-        let query = supabaseAdmin.from('contract_signers').update(patch)
-        query = signPublicId
-          ? query.eq('autentique_signature_id', String(signPublicId))
-          : query.eq('autentique_public_id', String(docPublicId))
-        const { error: upErr } = await query
-        if (upErr) console.error('autentique-webhook aditivo signers:', upErr.message)
-        await concluirAditivoSePronto(supabaseAdmin, additiveId, apiKey, String(docPublicId))
-        return json(200, { ok: true, handled: 'assinatura registrada (aditivo)' })
-      }
-      if (documentType !== 'contrato') {
-        // Termo de cancelamento/responsabilidade: apenas atualiza o status local.
-        await supabaseAdmin
-          .from('contract_cancel_documents')
-          .update({ status: 'assinado' })
-          .eq('autentique_public_id', String(docPublicId))
-        return json(200, { ok: true, handled: `assinatura registrada (${documentType})` })
-      }
-      const patch: Record<string, unknown> = { status: 'Assinado', signed_at: new Date() }
-      let query = supabaseAdmin.from('contract_signers').update(patch)
-      query = signPublicId
-        ? query.eq('autentique_signature_id', String(signPublicId))
-        : query.eq('autentique_public_id', String(docPublicId))
-      const { error: upErr } = await query
-      if (upErr) console.error('autentique-webhook signers:', upErr.message)
-      return json(200, { ok: true, handled: 'assinatura registrada' })
+    const flowType = documentType === 'aditivo' ? 'aditivo_assinaturas' : 'contrato_assinaturas'
+    const logStep = makeStepLogger(supabaseAdmin, contractId, flowType)
+    await logStep('webhook_recebido', 'sucesso', `${eventType} — documento ${docId}`)
+
+    const signatures = docData?.signatures || []
+    if (signatures.length === 0) {
+      await logStep('processamento_signatarios', 'falha', 'Payload sem signatures[]')
+      return json(200, { ok: true, ignored: 'sem signatures no payload' })
     }
 
-    // 6) DOCUMENT_FINISHED: arquiva o PDF assinado. No contrato principal, roda o
-    //    fluxo ASSINADO → mensalidades → FINANCEIRO; nos termos, marca concluído.
-    if (isDocumentFinished(eventType)) {
-      if (!contractId) return json(200, { ok: true, ignored: 'contrato não localizado' })
+    const apiKey = Deno.env.get('AUTENTIQUE_API_KEY') || undefined
 
-      if (documentType === 'aditivo') {
-        await concluirAditivoSePronto(supabaseAdmin, additiveId, apiKey, String(docPublicId))
-        return json(200, { ok: true, handled: 'DOCUMENT_FINISHED (aditivo)' })
+    // 5) Casa cada signature do payload com os signatários locais.
+    const { data: linhas, error: lErr } = await supabaseAdmin
+      .from('contract_signers')
+      .select('id, autentique_signature_id, autentique_public_id, profiles(email)')
+      .eq('contract_id', contractId)
+      .eq('contract_additive_id', documentType === 'aditivo' ? additiveId! : null)
+      .order('order_index', { ascending: true })
+    if (lErr) {
+      await logStep('processamento_signatarios', 'falha', lErr.message)
+      return json(200, { ok: true, warning: lErr.message })
+    }
+    const locais = (linhas || []) as {
+      id: string
+      autentique_signature_id: string | null
+      autentique_public_id: string | null
+      profiles?: { email?: string | null } | null
+    }[]
+
+    for (const sig of signatures) {
+      const alvo = casarSignatario(locais, sig)
+      if (!alvo) {
+        await logStep(
+          'processamento_signatarios',
+          'falha',
+          `Signature ${sig.public_id} (${sig.user?.email || 'sem e-mail'}) sem correspondente local`,
+        )
+        continue
       }
-
-      if (documentType !== 'contrato') {
-        const { error: termErr } = await supabaseAdmin
-          .from('contract_cancel_documents')
-          .update({ status: 'concluido' })
-          .eq('autentique_public_id', String(docPublicId))
-        if (termErr) console.error('autentique-webhook termo:', termErr.message)
-        console.log(`autentique-webhook: termo ${documentType} concluído (contrato ${contractId})`)
-        return json(200, { ok: true, handled: `DOCUMENT_FINISHED (${documentType})` })
+      const patch: Record<string, unknown> = {}
+      if (sig.viewed) patch.viewed_at = new Date(sig.viewed)
+      if (sig.signed) {
+        patch.signed_at = new Date(sig.signed)
+        patch.status = 'Assinado'
+      } else if (sig.viewed) {
+        patch.status = 'Visualizado'
       }
-
-      const apiKey = Deno.env.get('AUTENTIQUE_API_KEY')
-      if (!apiKey) return json(200, { ok: true, warning: 'sem AUTENTIQUE_API_KEY' })
-
-      const pdfUrl = await downloadFinishedPdf(apiKey, String(docPublicId))
-      if (!pdfUrl) return json(200, { ok: true, warning: 'PDF indisponível na Autentique' })
-
-      const res = await fetch(pdfUrl)
-      if (!res.ok) throw new Error(`Falha ao baixar PDF (${res.status})`)
-      const bytes = new Uint8Array(await res.arrayBuffer())
-
-      const path = `assinados/${contractId}-${Date.now()}.pdf`
-      const { error: upErr } = await supabaseAdmin.storage
-        .from('contratos')
-        .upload(path, bytes, { contentType: 'application/pdf', upsert: false })
-      if (upErr) throw upErr
-
-      // Etapa 4 do fluxo: ASSINADO com PDF e data de assinatura.
-      const { error: cErr } = await supabaseAdmin
-        .from('contratos')
-        .update({ status: 'ASSINADO', signed_at: new Date(), signed_pdf_url: path })
-        .eq('id', contractId)
-      if (cErr) throw cErr
-      console.log(`autentique-webhook: contrato ${contractId} ASSINADO, PDF ${path}`)
-
-      // Etapa 5: gera as mensalidades (previsão de fluxo de caixa) e vira FINANCEIRO.
-      // Falha deixa o contrato em ASSINADO com log do erro — nunca silenciosamente.
-      try {
-        const { data: contratoRow, error: cFetchErr } = await supabaseAdmin
-          .from('contratos')
-          .select(
-            'id, numero_contrato, cliente_id, valor_ciclo, duracao_ciclo, data_inicio, conta_id, cliente:profiles(name)',
-          )
-          .eq('id', contractId)
-          .single()
-        if (cFetchErr || !contratoRow) {
-          throw new Error(
-            `Contrato não localizado ao gerar mensalidades: ${cFetchErr?.message || 'linha ausente'}`,
-          )
-        }
-        const contratoFinanceiro: ContratoFinanceiroInput = {
-          id: contratoRow.id,
-          numero_contrato: contratoRow.numero_contrato,
-          cliente_id: contratoRow.cliente_id,
-          clienteNome: contratoRow.cliente?.name ?? null,
-          valor_ciclo: contratoRow.valor_ciclo,
-          duracao_ciclo: contratoRow.duracao_ciclo,
-          data_inicio: contratoRow.data_inicio,
-          conta_id: contratoRow.conta_id,
-        }
-        const resultado = await gerarMensalidadesContrato(supabaseAdmin, contratoFinanceiro)
-        if (!resultado.ok) throw new Error(resultado.message || 'Falha ao gerar mensalidades')
-        const { error: fErr } = await supabaseAdmin
-          .from('contratos')
-          .update({ status: 'FINANCEIRO' })
-          .eq('id', contractId)
-        if (fErr) throw fErr
-        console.log(`autentique-webhook: contrato ${contractId} FINANCEIRO (mensalidades geradas)`)
-      } catch (finErr: any) {
-        console.error(
-          `autentique-webhook: falha ao gerar mensalidades do contrato ${contractId}:`,
-          finErr?.message,
+      if (Object.keys(patch).length === 0) continue
+      const { error: uErr } = await supabaseAdmin
+        .from('contract_signers')
+        .update(patch)
+        .eq('id', alvo.id)
+      if (uErr) {
+        await logStep('processamento_signatarios', 'falha', `Update signatário: ${uErr.message}`)
+      } else if (sig.signed) {
+        // Marca a linha local como processada para o casamento por ordem não
+        // reatribuir a mesma linha a outra signature.
+        alvo.autentique_signature_id = sig.public_id || alvo.autentique_signature_id
+        await logStep(
+          'processamento_signatarios',
+          'sucesso',
+          `Assinatura registrada: ${sig.user?.name || alvo.id}`,
         )
       }
-
-      return json(200, { ok: true, handled: 'DOCUMENT_FINISHED' })
     }
 
-    return json(200, { ok: true, ignored: eventType || 'evento não tratado' })
+    // 6) Contagem real no banco: todos os signatários do documento assinaram?
+    const { count: pendentes, error: pErr } = await supabaseAdmin
+      .from('contract_signers')
+      .select('id', { count: 'exact', head: true })
+      .eq('contract_id', contractId)
+      .neq('status', 'Assinado')
+      .eq('contract_additive_id', documentType === 'aditivo' ? additiveId! : null)
+    if (pErr) {
+      await logStep('conclusao_documento', 'falha', `Contagem pendentes: ${pErr.message}`)
+      return json(200, { ok: true, warning: pErr.message })
+    }
+    if ((pendentes ?? 0) > 0) {
+      await logStep(
+        'conclusao_documento',
+        'sucesso',
+        `${pendentes} signatário(s) ainda pendente(s) — aguardando`,
+      )
+      return json(200, { ok: true, handled: 'assinaturas registradas', pendentes })
+    }
+
+    // 7) TODOS assinaram — conclusão por tipo de documento.
+    if (documentType === 'aditivo') {
+      await concluirAditivo(supabaseAdmin, logStep, additiveId!, apiKey, docData)
+      return json(200, { ok: true, handled: 'aditivo concluído' })
+    }
+    if (documentType !== 'contrato') {
+      const { error: termErr } = await supabaseAdmin
+        .from('contract_cancel_documents')
+        .update({ status: 'concluido' })
+        .eq('autentique_public_id', docId)
+      if (termErr) console.error('autentique-webhook termo:', termErr.message)
+      await logStep('conclusao_documento', 'sucesso', `Termo ${documentType} concluído`)
+      return json(200, { ok: true, handled: `termo ${documentType} concluído` })
+    }
+
+    await concluirContrato(supabaseAdmin, logStep, contractId, apiKey, docId, docData)
+    return json(200, { ok: true, handled: 'contrato concluído' })
   } catch (error: any) {
     console.error('autentique-webhook:', error?.message)
     return json(500, { error: error?.message || 'Erro interno' })
@@ -303,75 +312,206 @@ function json(status: number, body: unknown): Response {
   })
 }
 
-/** Conclui o aditivo quando TODOS os signatários assinaram: baixa e arquiva o
- *  PDF final no bucket 'contratos' e grava signed_pdf_url + signed_at.
- *  Chamar nos eventos de assinatura e de conclusão — é idempotente. */
-async function concluirAditivoSePronto(
-  supabaseAdmin: SupabaseClient,
-  additiveId: string | null,
-  apiKey: string | undefined,
-  docPublicId: string,
-): Promise<void> {
-  if (!additiveId) return
-  const { data: restantes, error: rErr } = await supabaseAdmin
-    .from('contract_signers')
-    .select('id', { count: 'exact', head: true })
-    .eq('contract_additive_id', additiveId)
-    .neq('status', 'Assinado')
-  if (rErr) {
-    console.error('autentique-webhook aditivo contagem:', rErr.message)
-    return
-  }
-  if ((restantes as unknown as number | null) ?? 0 > 0) {
-    console.log(`autentique-webhook: aditivo ${additiveId} ainda tem assinaturas pendentes`)
-    return
-  }
+/** Dedup pelo id do EVENTO (payload.event.id). NUNCA usar payload.id como
+ * fallback: na v2 ele é o id do WEBHOOK, igual em todo evento, e faria o
+ * segundo evento em diante ser descartado como duplicado (bug original). */
+function extractEventId(payload: any): string | null {
+  return payload?.event?.id || payload?.event_id || payload?.eventId || null
+}
 
-  const pdfUrl = apiKey ? await downloadFinishedPdf(apiKey, docPublicId) : null
-  let signedPath: string | null = null
-  if (pdfUrl) {
-    const res = await fetch(pdfUrl)
-    if (res.ok) {
-      const bytes = new Uint8Array(await res.arrayBuffer())
-      signedPath = `assinados/aditivo-${additiveId}-${Date.now()}.pdf`
-      const { error: upErr } = await supabaseAdmin.storage
-        .from('contratos')
-        .upload(signedPath, bytes, { contentType: 'application/pdf', upsert: false })
-      if (upErr) {
-        console.error('autentique-webhook aditivo upload:', upErr.message)
-        signedPath = null
+function docConcluido(eventType: string): boolean {
+  return eventType === 'document.finished' || eventType === 'DOCUMENT_FINISHED'
+}
+
+/** Casamento signature ↔ contract_signers: 1) autentique_signature_id =
+ * signature.public_id; 2) e-mail do usuário Autentique = profiles.email;
+ * 3) ordem: primeira linha ainda NÃO casada nesta rodada (para não atribuir
+ * duas signatures à mesma linha nem deixar a última sem par). */
+function casarSignatario(
+  locais: {
+    id: string
+    autentique_signature_id: string | null
+    autentique_public_id: string | null
+    profiles?: { email?: string | null } | null
+  }[],
+  sig: AssinaturaPayload,
+): { id: string } | null {
+  if (sig.public_id) {
+    const porId = locais.find((l) => l.autentique_signature_id === sig.public_id)
+    if (porId) return porId
+  }
+  const email = (sig.user?.email || '').trim().toLowerCase()
+  if (email) {
+    const porEmail = locais.find((l) => (l.profiles?.email || '').trim().toLowerCase() === email)
+    if (porEmail) return porEmail
+  }
+  // Fallback por ordem: primeira linha sem autentique_signature_id amarrado.
+  return locais.find((l) => !l.autentique_signature_id) || null
+}
+
+/** Baixa o PDF assinado da Autentique. Na v2 o Document não tem campo pdf
+ * no nível raiz: o link assinado vem de files.signed (no payload do webhook)
+ * ou de signatures[].link.pdf (query document(id: ...)). */
+async function baixarPdfAssinado(
+  apiKey: string | undefined,
+  docId: string,
+  filesUrl: string | null | undefined,
+  logStep: StepLogger,
+): Promise<Uint8Array | null> {
+  let url: string | null | undefined = filesUrl || null
+  if (!url) {
+    if (!apiKey) {
+      await logStep('download_pdf', 'falha', 'AUTENTIQUE_API_KEY não configurada')
+      return null
+    }
+    try {
+      const res = await autentiqueGraphQL<{
+        data?: { document?: { signatures?: { link?: { pdf?: string } }[] } }
+        errors?: { message: string }[]
+      }>(
+        apiKey,
+        `query ($id: ID!) {
+          document(id: $id) {
+            signatures { link { pdf } }
+          }
+        }`,
+        { id: docId },
+      )
+      if (res.errors?.length) {
+        await logStep('download_pdf', 'falha', `Query PDF: ${res.errors[0]?.message}`)
+        return null
       }
-    } else {
-      console.error(`autentique-webhook: falha ao baixar PDF do aditivo (${res.status})`)
+      url = res.data?.document?.signatures?.[0]?.link?.pdf || null
+    } catch (e: any) {
+      await logStep('download_pdf', 'falha', e?.message || 'erro na query do PDF')
+      return null
+    }
+  }
+  if (!url) {
+    await logStep('download_pdf', 'falha', 'PDF assinado indisponível na Autentique')
+    return null
+  }
+  try {
+    const dl = await fetch(url)
+    if (!dl.ok) {
+      await logStep('download_pdf', 'falha', `Falha ao baixar PDF (${dl.status})`)
+      return null
+    }
+    return new Uint8Array(await dl.arrayBuffer())
+  } catch (e: any) {
+    await logStep('download_pdf', 'falha', e?.message || 'erro no download do PDF')
+    return null
+  }
+}
+
+/** Conclui o CONTRATO: PDF assinado no bucket + status ASSINADO + signed_at +
+ * signed_pdf_url; mensalidades (falha logada, contrato permanece ASSINADO) e
+ * status FINANCEIRO. Idempotente: chamado só quando 0 pendentes. */
+async function concluirContrato(
+  supabaseAdmin: SupabaseClient,
+  logStep: StepLogger,
+  contractId: string,
+  apiKey: string | undefined,
+  docId: string,
+  docData: DocumentoPayload | null,
+): Promise<void> {
+  const bytes = await baixarPdfAssinado(apiKey, docId, docData?.files?.signed, logStep)
+  let path: string | null = null
+  if (bytes) {
+    path = `assinados/${contractId}-${Date.now()}.pdf`
+    const { error: upErr } = await supabaseAdmin.storage
+      .from(BUCKET)
+      .upload(path, bytes, { contentType: 'application/pdf', upsert: false })
+    if (upErr) {
+      await logStep('download_pdf', 'falha', `Upload do PDF: ${upErr.message}`)
+      path = null
     }
   }
 
+  const { error: cErr } = await supabaseAdmin
+    .from('contratos')
+    .update({ status: 'ASSINADO', signed_at: new Date(), signed_pdf_url: path })
+    .eq('id', contractId)
+  if (cErr) {
+    await logStep('conclusao_documento', 'falha', `Update contrato: ${cErr.message}`)
+    return
+  }
+  await logStep(
+    'conclusao_documento',
+    'sucesso',
+    `Contrato ASSINADO (PDF ${path || 'indisponível'})`,
+  )
+
+  // Mensalidades: falha deixa o contrato em ASSINADO com log do erro.
+  try {
+    const { data: contratoRow, error: cFetchErr } = await supabaseAdmin
+      .from('contratos')
+      .select(
+        'id, numero_contrato, cliente_id, valor_ciclo, duracao_ciclo, data_inicio, conta_id, cliente:profiles(name)',
+      )
+      .eq('id', contractId)
+      .single()
+    if (cFetchErr || !contratoRow) {
+      throw new Error(
+        `Contrato não localizado ao gerar mensalidades: ${cFetchErr?.message || 'linha ausente'}`,
+      )
+    }
+    const contratoFinanceiro: ContratoFinanceiroInput = {
+      id: contratoRow.id,
+      numero_contrato: contratoRow.numero_contrato,
+      cliente_id: contratoRow.cliente_id,
+      clienteNome: contratoRow.cliente?.name ?? null,
+      valor_ciclo: contratoRow.valor_ciclo,
+      duracao_ciclo: contratoRow.duracao_ciclo,
+      data_inicio: contratoRow.data_inicio,
+      conta_id: contratoRow.conta_id,
+    }
+    const resultado = await gerarMensalidadesContrato(supabaseAdmin, contratoFinanceiro)
+    if (!resultado.ok) throw new Error(resultado.message || 'Falha ao gerar mensalidades')
+    const { error: fErr } = await supabaseAdmin
+      .from('contratos')
+      .update({ status: 'FINANCEIRO' })
+      .eq('id', contractId)
+    if (fErr) throw fErr
+    await logStep('geracao_mensalidades', 'sucesso', 'Mensalidades geradas — status FINANCEIRO')
+  } catch (finErr: any) {
+    console.error(
+      `autentique-webhook: falha ao gerar mensalidades do contrato ${contractId}:`,
+      finErr?.message,
+    )
+    await logStep('geracao_mensalidades', 'falha', finErr?.message)
+  }
+}
+
+/** Conclui o ADITIVO: PDF assinado no bucket + Assinado + signed_at + PDF. */
+async function concluirAditivo(
+  supabaseAdmin: SupabaseClient,
+  logStep: StepLogger,
+  additiveId: string,
+  apiKey: string | undefined,
+  docData: DocumentoPayload | null,
+): Promise<void> {
+  const docId = String(docData?.id || '') || null
+  if (!docId) {
+    await logStep('conclusao_documento', 'falha', 'Aditivo sem id de documento no payload')
+    return
+  }
+  const bytes = await baixarPdfAssinado(apiKey, docId, docData?.files?.signed, logStep)
+  let signedPath: string | null = null
+  if (bytes) {
+    signedPath = `assinados/aditivo-${additiveId}-${Date.now()}.pdf`
+    const { error: upErr } = await supabaseAdmin.storage
+      .from(BUCKET)
+      .upload(signedPath, bytes, { contentType: 'application/pdf', upsert: false })
+    if (upErr) {
+      await logStep('download_pdf', 'falha', `Upload do PDF: ${upErr.message}`)
+      signedPath = null
+    }
+  }
   const { error: aErr } = await supabaseAdmin
     .from('contract_additives')
     .update({ status: 'Assinado', signed_at: new Date(), signed_pdf_url: signedPath })
     .eq('id', additiveId)
-  if (aErr) console.error('autentique-webhook aditivo conclusão:', aErr.message)
-  else console.log(`autentique-webhook: aditivo ${additiveId} Assinado (PDF ${signedPath})`)
-}
-
-/** URL do PDF assinado (Autentique expõe em document.pdf / signatures[].link.pdf). */
-async function downloadFinishedPdf(apiKey: string, docPublicId: string): Promise<string | null> {
-  const res = await autentiqueGraphQL<{
-    data?: { document?: { pdf?: string | null; signatures?: { link?: { pdf?: string } }[] } }
-    errors?: { message: string }[]
-  }>(
-    apiKey,
-    `query ($publicId: ID!) {
-      document(publicId: $publicId) {
-        pdf
-        signatures { link { pdf } }
-      }
-    }`,
-    { publicId: docPublicId },
-  )
-  if (res.errors?.length) {
-    console.error('autentique-webhook query PDF:', res.errors[0]?.message)
-    return null
-  }
-  return res.data?.document?.pdf || res.data?.document?.signatures?.[0]?.link?.pdf || null
+  if (aErr) await logStep('conclusao_documento', 'falha', `Update aditivo: ${aErr.message}`)
+  else await logStep('conclusao_documento', 'sucesso', `Aditivo Assinado (PDF ${signedPath})`)
 }

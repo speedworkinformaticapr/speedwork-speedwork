@@ -1,5 +1,9 @@
 {
   "_versions": {
+    "enviar_whatsapp": 7,
+    "calculate-athlete-statistics": 3,
+    "generate-ai-text": 5,
+    "generate-affiliation-billing": 3,
     "cron-billing-reminders": 4,
     "process-stripe-payment": 6,
     "send-email": 17,
@@ -12,7 +16,7 @@
     "webhook-asaas": 5,
     "cron-billing-trigger": 88,
     "delete-user": 3,
-    "autentique-webhook": 12,
+    "autentique-webhook": 13,
     "cron-commercial-contracts": 5,
     "verify-recaptcha": 4,
     "sync-google-reviews": 4,
@@ -23,10 +27,6 @@
     "process-registration-payment": 5,
     "create-asaas-charge": 5,
     "validar_whatsapp_config": 8,
-    "get-athlete-comparison": 3,
-    "enviar_whatsapp": 7,
-    "calculate-athlete-statistics": 3,
-    "generate-ai-text": 5,
-    "generate-affiliation-billing": 3
+    "get-athlete-comparison": 3
   }
 }
